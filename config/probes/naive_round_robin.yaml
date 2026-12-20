@@ -1,0 +1,28 @@
+probe:
+  name: "naive_round_robin"
+  description: "典型朴素单龙门轮询策略：按槽位顺序 1->2->...->N 轮转、近似固定节拍、无内容自适应、机械贝塞尔滑动"
+  seed: 101
+  scheduling:
+    policy: "round_robin"
+    burst_actions_min: 1
+    burst_actions_max: 1
+    inter_action_sec_mean: 1.4
+    inter_action_sec_std: 0.12
+    inter_slot_extra_pause_sec: [0.0, 0.05]
+    content_adaptive: false
+  kinematics_sim:
+    # 仅在 sim_local 模式使用；gateway 模式由真实 loom-motion 决定轨迹
+    bezier_smooth_only: true
+    tremor_amplitude_px: 0.0
+    tap_sigma_px: 14.0
+    tap_hard_clip_px: 22.0
+    swipe_duration_ms_range: [460, 560]
+    key_flight_ms_mean: 180.0
+    key_flight_ms_std: 18.0
+    backspace_prob: 0.0
+  behavior:
+    like_ratio: 0.50
+    streak_alternating_bias: 0.75
+    detail_open_prob: 0.05
+    popup_reaction_ms_mean: 220.0
+    popup_reaction_ms_std: 15.0

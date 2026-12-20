@@ -1,0 +1,175 @@
+"""Cloth hosting and telemetry endpoints. No analysis runs on the request path."""
+
+import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
+
+from . import __version__
+from .config import ArenaConfig, Config, Popup, load_config
+from .ingest.stroke_assembler import StrokeAssembler
+from .models import Batch, Run, Session, now_ms, uid
+from .storage import SessionStore
+
+WEB = Path(__file__).parent / "cloth_web"
+
+
+class Injection(Config):
+    kind: Popup
+
+
+def create_app(config: ArenaConfig | None = None, store: SessionStore | None = None) -> FastAPI:
+    cfg = config or load_config()
+    db = store or SessionStore(cfg.arena.db_path)
+    asm = StrokeAssembler()
+    online: dict[str, WebSocket] = {}
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            if store is None:
+                db.close()
+
+    app = FastAPI(lifespan=lifespan)
+    app.state.store = db
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cfg.arena.cors_allow_origins,
+        allow_methods=["GET", "POST"],
+        allow_headers=["Content-Type"],
+    )
+
+    @app.exception_handler(KeyError)
+    async def missing(_: Request, error: KeyError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, 404)
+
+    @app.exception_handler(ValueError)
+    @app.exception_handler(sqlite3.IntegrityError)
+    async def conflict(_: Request, error: Exception) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, 409)
+
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    @app.get("/api/v1/clock/ping")
+    def clock() -> dict[str, float]:
+        return {"server_ts_ms": now_ms()}
+
+    @app.get("/api/v1/cloth/config")
+    def settings() -> dict[str, Any]:
+        return cfg.cloth.model_dump()
+
+    @app.post("/api/v1/runs")
+    def run(body: Run) -> Run:
+        return db.create_run(body)
+
+    @app.get("/api/v1/runs")
+    def runs() -> list[dict[str, Any]]:
+        return db.list_runs()
+
+    @app.post("/api/v1/sessions")
+    def register(body: Session) -> Session:
+        if "role" in body.metadata:
+            run = db.get_run(body.run_id)
+            if body.metadata["role"] != run.role or run.baseline_source in {
+                "sim_probe",
+                "synthetic_reference",
+            }:
+                raise ValueError("Choose a web recording with a matching role")
+        return db.create_session(body)
+
+    @app.post("/api/v1/sessions/{session_id}/end")
+    async def end(session_id: str) -> dict[str, Any]:
+        session = db.end_session(session_id)
+        discarded = asm.flush(session_id)
+        ws = online.pop(session_id, None)
+        if ws:
+            await ws.close()
+        return {"session": session, "discarded": discarded}
+
+    def ingest(batch: Batch, only: str | None = None) -> dict[str, int]:
+        ids = {p.session_id for p in batch.touch_points}
+        ids.update(s.session_id for s in batch.strokes)
+        ids.update(e.session_id for e in batch.ui_events)
+        for sid in ids:
+            if only and sid != only:
+                raise ValueError("Session mismatch")
+            if db.get_session(sid).ended_at_ms is not None:
+                raise ValueError("Session ended")
+        # Commit the pointer state only when the matching SQLite transaction succeeds.
+        trial = StrokeAssembler()
+        trial.pending = asm.pending.copy()
+        for key in {(p.session_id, p.pointer_id) for p in batch.touch_points}:
+            if key in trial.pending:
+                trial.pending[key] = trial.pending[key].copy()
+        strokes = list(batch.strokes)
+        for p in batch.touch_points:
+            if stroke := trial.feed(p):
+                strokes.append(stroke)
+        db.write(strokes, batch.ui_events)
+        asm.pending = trial.pending
+        return {"strokes": len(strokes), "ui_events": len(batch.ui_events)}
+
+    @app.post("/api/v1/ingest/batch")
+    async def batch(body: Batch) -> dict[str, int]:
+        return ingest(body)
+
+    @app.websocket("/ws/cloth/{session_id}")
+    async def channel(ws: WebSocket, session_id: str) -> None:
+        try:
+            if db.get_session(session_id).ended_at_ms is not None:
+                raise KeyError(session_id)
+        except KeyError:
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        online[session_id] = ws
+        try:
+            while True:
+                try:
+                    counts = ingest(Batch.model_validate_json(await ws.receive_text()), session_id)
+                    await ws.send_json({"type": "ack", **counts})
+                except (ValueError, KeyError, ValidationError, sqlite3.IntegrityError) as exc:
+                    await ws.send_json({"type": "error", "detail": str(exc)})
+        except WebSocketDisconnect:
+            pass
+        finally:
+            if online.get(session_id) is ws:
+                online.pop(session_id)
+
+    @app.post("/api/v1/sessions/{session_id}/inject")
+    async def inject(session_id: str, body: Injection) -> dict[str, str]:
+        if session_id not in online:
+            raise HTTPException(409, "Session offline")
+        message = {"type": "interference.inject", "kind": body.kind, "interference_id": uid("pop")}
+        await online[session_id].send_json(message)
+        return message
+
+    @app.get("/sdk/arena-bridge.js")
+    def sdk() -> FileResponse:
+        return FileResponse(WEB / "arena-bridge.js", media_type="text/javascript")
+
+    @app.get("/cloth")
+    @app.get("/cloth/")
+    @app.get("/cloth/swipe")
+    @app.get("/cloth/chat")
+    def cloth(request: Request) -> Response:
+        if cfg.cloth.external_origin:
+            return RedirectResponse(
+                cfg.cloth.external_origin.rstrip("/") + request.url.path + "?" + request.url.query
+            )
+        page = request.url.path.rstrip("/").split("/")[-1]
+        return FileResponse(WEB / ("index.html" if page == "cloth" else page + ".html"))
+
+    app.mount("/cloth", StaticFiles(directory=WEB))
+    return app

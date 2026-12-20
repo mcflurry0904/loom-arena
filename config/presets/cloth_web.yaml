@@ -1,0 +1,10 @@
+# 局域网真机 / 安卓模拟器浏览器打开 :8790/cloth 或外部 magic-cloth 的录制预设
+arena:
+  host: "0.0.0.0"
+  port: 8790
+
+cloth:
+  external_origin: null
+  interference:
+    enabled: true
+    default_probability: 0.15

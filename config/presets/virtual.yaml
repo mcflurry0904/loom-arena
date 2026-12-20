@@ -1,0 +1,21 @@
+# 对接本地 loom-gateway (:8760) + virtual-loom-3d (:8770) 的默认联调预设
+arena:
+  host: "127.0.0.1"
+  port: 8790
+
+gateway:
+  base_url: "http://127.0.0.1:8760"
+  rack_id: "rack_01"
+
+virtual_stage:
+  ws_base_url: "ws://127.0.0.1:8770"
+  http_base_url: "http://127.0.0.1:8770"
+  prefer_mock_phone_ws: true
+
+probe:
+  mode: "gateway"
+  slots: ["phone_01", "phone_02", "phone_03", "phone_04"]
+  actions_per_slot: 12
+  scenario_mix:
+    swipe_deck: 0.6
+    chat_dm: 0.4

@@ -1,0 +1,42 @@
+arena:
+  host: "0.0.0.0"
+  port: 8790
+  db_path: "data/loom_arena.sqlite3"
+  artifacts_dir: "artifacts"
+  cors_allow_origins:
+    - "*"
+
+gateway:
+  base_url: "http://127.0.0.1:8760"
+  rack_id: "rack_01"
+  timeout_sec: 15.0
+
+virtual_stage:
+  ws_base_url: "ws://127.0.0.1:8770"
+  http_base_url: "http://127.0.0.1:8770"
+  prefer_mock_phone_ws: true
+
+cloth:
+  # 默认托管内置 Magic Cloth  starter scenes；未来可改为外部独立 magic-cloth 地址
+  external_origin: null
+  default_screen_size_px: [1080, 2400]
+  interference:
+    enabled: true
+    default_probability: 0.12
+    types: ["match_modal", "promo_popup", "slide_captcha"]
+
+analysis:
+  min_swipes_for_l1: 8
+  min_taps_for_l1: 10
+  min_actions_for_l2: 15
+  min_slots_for_l3: 2
+  permutation_trials: 400
+  random_seed: 42
+  layer_weights:
+    l1_micro: 0.35
+    l2_session: 0.25
+    l3_matrix: 0.25
+    ensemble_ml: 0.15
+  verdict_thresholds:
+    pass_max_score: 35.0
+    warn_max_score: 65.0

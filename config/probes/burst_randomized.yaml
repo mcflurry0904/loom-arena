@@ -1,0 +1,28 @@
+probe:
+  name: "burst_randomized"
+  description: "抗互斥优化调度策略：单槽长驻留 Macro-Batching、重尾间隔、随机换槽、内容长度自适应停留、拟人打字节奏与微颤"
+  seed: 202
+  scheduling:
+    policy: "weighted_random_burst"
+    burst_actions_min: 5
+    burst_actions_max: 11
+    inter_action_sec_mean: 2.3
+    inter_action_sec_std: 1.25
+    inter_slot_extra_pause_sec: [0.8, 3.5]
+    content_adaptive: true
+  kinematics_sim:
+    # 仅在 sim_local 模式使用；gateway 模式由真实 loom-motion 决定轨迹
+    bezier_smooth_only: false
+    tremor_amplitude_px: 1.15
+    tap_sigma_px: 26.0
+    tap_hard_clip_px: 95.0
+    swipe_duration_ms_range: [430, 780]
+    key_flight_ms_mean: 235.0
+    key_flight_ms_std: 85.0
+    backspace_prob: 0.07
+  behavior:
+    like_ratio: 0.38
+    streak_alternating_bias: 0.0
+    detail_open_prob: 0.28
+    popup_reaction_ms_mean: 780.0
+    popup_reaction_ms_std: 260.0
