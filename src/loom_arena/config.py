@@ -203,11 +203,30 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> None:
             base[key] = val
 
 
-def load_config(path: Path | str | None = None, preset: str | None = None) -> ArenaConfig:
+def _config_files(
+    path: Path | str | None, preset: str | None = None
+) -> tuple[Path, dict[str, Any]]:
+    """A generated overlay inherits the base file's paths and named resources."""
     file = resolve_arena_config_path(path)
     data = _read(file)
+    overrides: dict[str, Any] = {}
+    if "base_config" in data:
+        parent = data.pop("base_config")
+        if not isinstance(parent, str) or not parent.strip():
+            raise ValueError("base_config must name an arena YAML file")
+        file = (file.parent / parent).resolve(strict=True)
+        overrides, data = data, _read(file)
+        if "base_config" in data:
+            raise ValueError("Nested base_config overlays are not supported")
     if preset:
         _merge(data, _read(_named(file.parent / "presets", preset)))
+    # An orchestrator's allocated ports and slots must survive a preset selection.
+    _merge(data, overrides)
+    return file, data
+
+
+def load_config(path: Path | str | None = None, preset: str | None = None) -> ArenaConfig:
+    file, data = _config_files(path, preset)
     config = ArenaConfig.model_validate(data)
     root = file.parent.parent if file.parent.name == "config" else file.parent
     config.arena.db_path = root / config.arena.db_path
@@ -215,8 +234,13 @@ def load_config(path: Path | str | None = None, preset: str | None = None) -> Ar
     return config
 
 
+def strategy_directory(path: Path | str | None = None) -> Path:
+    file, _ = _config_files(path)
+    return file.parent / "probes"
+
+
 def load_strategy(name: str, path: Path | str | None = None) -> Strategy:
-    file = _named(resolve_arena_config_path(path).parent / "probes", name)
+    file = _named(strategy_directory(path), name)
     strategy = Strategy.model_validate(_read(file)["probe"])
     if strategy.name != name:
         raise ValueError("Strategy name mismatch")

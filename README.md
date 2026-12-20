@@ -61,7 +61,25 @@ loom-arena analyze --baseline <baseline_run_id> --candidate <candidate_run_id>
 - `docs/REPORT_DESIGN.md`：`arena_report.json` 契约、单文件白底 SVG 报告与 `diff` 规范。
 - `docs/DEV_PLAN.md` 与 `docs/TESTING_AND_ACCEPTANCE.md`：Milestone 0~6 推进顺序与质量门禁。
 
-## Windows 真机与虚拟联调
+## 在 loom-workspace 中联调
+
+已配置同级 [loom-workspace](../loom-workspace/README.md) 时，在本仓库根目录运行以下 PowerShell 命令。若已运行 Weaver 编排，先执行 `..\loom-workspace\loom.ps1 down`，避免两个调度器共用机柜。
+
+```powershell
+..\loom-workspace\loom.ps1 doctor -Mode arena
+..\loom-workspace\loom.ps1 up -Mode arena -Web
+..\loom-workspace\loom.ps1 probe -ActionsPerSlot 1
+.\.venv\Scripts\loom-arena.exe runs
+..\loom-workspace\loom.ps1 down
+```
+
+工作区将 Arena 录制页设在 [127.0.0.1:8791/cloth/](http://127.0.0.1:8791/cloth/)，默认只监听本机。独立启动 Arena 仍使用 8790，与 Weaver 默认控制台同端口。同机单独启动两者时，为 Arena 传入 `serve --port 8791`。工作区模式已经管理虚拟后端与网关，无需另跑 `scripts/virtual.ps1`。
+
+工作区自动加载八槽预设。省略 `-ActionsPerSlot` 时每槽执行 24 次。传入 `-Baseline run_实际编号` 可直接生成分析报告。手机访问工作区时，按工作区说明显式开启局域网监听。
+
+`..\loom-workspace\.runtime\loom-arena.yaml` 通过 `base_config` 引用本仓库配置。相对引用以运行配置所在目录为起点，策略、预设、数据库和报告路径沿用基础配置的目录。合并顺序为基础配置、可选预设、工作区覆盖项，最后应用显式 CLI 参数。运行配置随编排重新生成，端口请在工作区 `.env` 修改。
+
+## Windows 独立录制与虚拟联调
 
 在仓库根目录运行，使用已安装开发依赖的 `.venv`。手机录制与虚拟探针共用 `data/loom_arena.sqlite3`，可分别运行。网页服务默认监听所有网卡，没有登录鉴权，仅在受信任的测试局域网内使用。请使用虚构资料，按键与触控坐标会落盘。
 

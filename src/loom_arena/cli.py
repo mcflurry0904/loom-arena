@@ -8,7 +8,14 @@ from typing import Annotated
 
 import typer
 
-from .config import ArenaConfig, Mode, load_config, load_strategy, resolve_arena_config_path
+from .config import (
+    ArenaConfig,
+    Mode,
+    load_config,
+    load_strategy,
+    resolve_arena_config_path,
+    strategy_directory,
+)
 from .models import ArenaReport
 from .storage import SessionStore
 
@@ -24,7 +31,7 @@ def validate_config(config: ConfigPath = None, preset: Preset = None) -> None:
     path = resolve_arena_config_path(config)
     names = [
         load_strategy(file.stem, path).name
-        for file in sorted((path.parent / "probes").glob("*.yaml"))
+        for file in sorted(strategy_directory(path).glob("*.yaml"))
     ]
     typer.echo(f"OK {path} [{preset or 'default'}] :{cfg.arena.port} {', '.join(names)}")
 
@@ -42,8 +49,11 @@ def serve(
     from .server import create_app
 
     cfg = load_config(config, preset)
-    typer.echo(f"Cloth  /cloth/    SQLite  {cfg.arena.db_path}")
-    uvicorn.run(create_app(cfg), host=host or cfg.arena.host, port=port or cfg.arena.port)
+    bind = host or cfg.arena.host
+    listen_port = port or cfg.arena.port
+    local = "127.0.0.1" if bind == "0.0.0.0" else bind
+    typer.echo(f"Cloth  http://{local}:{listen_port}/cloth/    SQLite  {cfg.arena.db_path}")
+    uvicorn.run(create_app(cfg), host=bind, port=listen_port)
 
 
 @app.command()

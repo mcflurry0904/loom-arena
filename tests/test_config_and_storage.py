@@ -23,6 +23,42 @@ def test_config(tmp_path, monkeypatch):
         Probe(slots=["a", "a"])
 
 
+def test_workspace_overlay(tmp_path, monkeypatch):
+    import shutil
+
+    from loom_arena.config import strategy_directory
+
+    project = tmp_path / "loom-arena"
+    shutil.copytree(resolve_arena_config_path().parent, project / "config")
+    runtime = tmp_path / "loom-workspace" / ".runtime"
+    runtime.mkdir(parents=True)
+    overlay = runtime / "loom-arena.yaml"
+    overlay.write_text(
+        "base_config: ../../loom-arena/config/arena.yaml\n"
+        "arena: {host: 127.0.0.1, port: 18791}\n"
+        "gateway: {base_url: 'http://127.0.0.1:18760'}\n"
+        "virtual_stage: {ws_base_url: 'ws://127.0.0.1:18770'}\n"
+        "probe: {mode: gateway, actions_per_slot: 24}\n",
+        encoding="utf8",
+    )
+    monkeypatch.chdir(runtime)
+    cfg = load_config(overlay)
+    assert cfg.arena.port == 18791 and cfg.gateway.base_url.endswith(":18760")
+    assert cfg.virtual_stage.ws_base_url.endswith(":18770")
+    assert cfg.probe.actions_per_slot == 24 and cfg.probe.mode == "gateway"
+    assert cfg.arena.db_path == project / "data/loom_arena.sqlite3"
+    assert cfg.arena.artifacts_dir == project / "artifacts"
+    assert strategy_directory(overlay) == project / "config/probes"
+    assert load_strategy("burst_randomized", overlay).name == "burst_randomized"
+    web = load_config(overlay, "cloth_web")
+    assert web.cloth.interference.default_probability == 0.15
+    assert web.arena.port == 18791 and web.arena.host == "127.0.0.1"
+    assert load_config(overlay, "virtual").gateway.base_url == cfg.gateway.base_url
+    overlay.write_text("base_config: loom-arena.yaml", encoding="utf8")
+    with pytest.raises(ValueError, match="Nested"):
+        load_config(overlay)
+
+
 def test_roundtrip(tmp_path):
     path = tmp_path / "replay.jsonl"
     with SessionStore(tmp_path / "a.db") as db:
