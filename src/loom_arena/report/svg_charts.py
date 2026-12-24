@@ -57,13 +57,26 @@ def fmt(n: float) -> str:
     return f"{n:.3g}" if abs(n) < 1000 else f"{n:.0f}"
 
 
+def _robust_cap(values: list[float]) -> tuple[float | None, int]:
+    if len(values) < 10:
+        return None, 0
+    q = 0.98 if len(values) >= 50 else 0.95
+    p_hi = float(np.quantile(values, q, method="lower"))
+    raw_max = max(values)
+    if p_hi <= 0 or raw_max <= 2.5 * p_hi:
+        return None, 0
+    cap = max(1.0, p_hi * 1.15)
+    clipped = sum(v > cap for v in values)
+    return (cap, clipped) if clipped > 0 else (None, 0)
+
+
 def plot(x: float, w: float, title: str, rows: list[Series], key: str) -> str:
     data = [s.get("points" if key == "radial" else key, []) for s in rows]
-    body = text(x, 22, title, color=INK, size=15)
     if not any(data):
-        return body + text(x + w / 2, 146, "样本不足", "middle")
+        return text(x, 22, title, color=INK, size=15) + text(x + w / 2, 146, "样本不足", "middle")
     xmin = ymin = 0.0
     xmax = ymax = 1.0
+    clipped = 0
     if key in ("velocity", "psd"):
         xmax = 20 if key == "psd" else 1
         ymax = max(1e-8, max(max(vals, default=0) for vals in data) * 1.1)
@@ -73,7 +86,14 @@ def plot(x: float, w: float, title: str, rows: list[Series], key: str) -> str:
         xmin, xmax, ymin = 0.5, 5.5, -1
     elif key in ("iai", "radial"):
         samples = data if key == "iai" else [[hypot(a, b) for a, b in row] for row in data]
-        xmax = max(1, max(max(vals, default=0) for vals in samples)) * 1.01
+        cap, clipped = (
+            _robust_cap([v for vals in samples for v in vals]) if key == "iai" else (None, 0)
+        )
+        if cap is not None:
+            xmax = cap
+            samples = [[min(v, xmax) for v in vals] for vals in samples]
+        else:
+            xmax = max(1, max(max(vals, default=0) for vals in samples)) * 1.01
         data = [
             (np.histogram(vals, bins=18, range=(0, xmax))[0] / max(1, len(vals))).tolist()
             for vals in samples
@@ -85,12 +105,21 @@ def plot(x: float, w: float, title: str, rows: list[Series], key: str) -> str:
             xmax = ymax = max(1, max(abs(v) for p in points for v in p)) * 1.08
             xmin = ymin = -xmax
         elif key == "content":
-            data = [[(a, b / 1000) for a, b in row] for row in data]
-            ymax = max(1, max(p[1] for p in points) / 1000) * 1.03
+            scaled = [[(a, b / 1000) for a, b in row] for row in data]
+            cap, clipped = _robust_cap([b for row in scaled for _, b in row])
+            if cap is not None:
+                ymax = cap
+                data = [[(a, b) for a, b in row if b <= ymax] for row in scaled]
+            else:
+                ymax = max(1, max(p[1] for p in points) / 1000) * 1.03
+                data = scaled
         elif key == "travel":
             xmax = max(1, max(p[0] for p in points)) * 1.03
             ymin = min(0, min(p[1] for p in points))
             ymax = max(1, max(p[1] for p in points)) * 1.03
+    if clipped:
+        title = f"{title} · 截断 {clipped} 个离群点"
+    body = text(x, 22, title, color=INK, size=15)
 
     def px(a: float) -> float:
         return x + (a - xmin) / (xmax - xmin) * w

@@ -1,11 +1,14 @@
 import json
 
 import numpy as np
+import pytest
 
 from loom_arena.config import load_config
+from loom_arena.engine.baseline import simulated_swipe
 from loom_arena.engine.features import Sample, swipe_features
 from loom_arena.engine.layer1_micro import boundary, keystrokes, micro
-from loom_arena.models import TouchStroke
+from loom_arena.engine.scorer import score_micro
+from loom_arena.models import Session, TouchStroke, UiEvent
 
 
 def swipe(noise=0):
@@ -75,3 +78,81 @@ def test_cliff_and_fitts():
     for row in rows:
         row["flight_ms"] = rng.normal(200, 15)
     assert abs(keystrokes(rows)["fitts_corr"]) < 0.3
+
+
+def test_quantized_swipe_stability():
+    rng = np.random.default_rng(7)
+    smooth_float = simulated_swipe("s", 0, 520, True, rng, 0.0, smooth=True)
+    smooth_int = TouchStroke(
+        session_id="s",
+        kind="swipe",
+        points=[
+            (float(round(p[0])), float(round(p[1])), p[2], None, None, None)
+            for p in smooth_float.points
+        ],
+    )
+    f_metrics = swipe_features(smooth_float)[0]
+    q_metrics = swipe_features(smooth_int)[0]
+    assert abs(q_metrics["ldlj"] - f_metrics["ldlj"]) < 1.5
+    assert q_metrics["ldlj"] > -8.0
+
+    rough_int = TouchStroke(
+        session_id="s",
+        kind="swipe",
+        points=[
+            (float(round(p[0])), float(round(p[1])), p[2], None, None, None)
+            for p in swipe(2).points
+        ],
+    )
+    assert swipe_features(rough_int)[0]["tremor_psd_ratio"] > 0.8
+
+
+def test_keystrokes_long_pause_isolation_and_scoring():
+    rng = np.random.default_rng(31)
+    dists = rng.uniform(10, 900, 100)
+    rows = [
+        {
+            "flight_ms": 15000.0 if i % 10 == 0 else float(100 + 50 * np.log2(1 + d / 60)),
+            "prev_key_dist_px": float(d),
+            "key_width_px": 60.0,
+            "is_backspace": i % 15 == 0,
+        }
+        for i, d in enumerate(dists)
+    ]
+    mixed = keystrokes(rows)
+    assert mixed["status"] == "ok"
+    assert mixed["fitts_corr"] > 0.85
+    assert mixed["long_pause_rate"] == pytest.approx(0.1)
+    assert mixed["active_flight_count"] == 90
+    assert mixed["flight_cv"] < 0.6
+
+    cfg = load_config().analysis
+    s_ref = Session(run_id="r0", account_id="a", slot_id="p1", scene="chat_dm")
+    s_cand = Session(run_id="r1", account_id="a", slot_id="p1", scene="chat_dm")
+    ref_events = [
+        UiEvent(session_id=s_ref.session_id, event_type="chat.key_press", ts_ms=i * 300, payload=r)
+        for i, r in enumerate(rows)
+    ]
+    all_long_events = [
+        UiEvent(
+            session_id=s_cand.session_id,
+            event_type="chat.key_press",
+            ts_ms=i * 12000,
+            payload={
+                "flight_ms": 12000.0,
+                "prev_key_dist_px": float(d),
+                "key_width_px": 60.0,
+                "is_backspace": False,
+            },
+        )
+        for i, d in enumerate(dists[:20])
+    ]
+    base_f = micro(Sample([s_ref], [], ref_events), cfg)
+    cand_f = micro(Sample([s_cand], [], all_long_events), cfg)
+    assert cand_f.result.metrics["keyboard"]["fitts_corr"] is None
+    assert cand_f.result.metrics["keyboard"]["long_pause_rate"] == 1.0
+    assert cand_f.result.metrics["keyboard"]["active_flight_count"] == 0
+    assert cand_f.values["flight_ms"] == []
+    assert len(base_f.values["flight_ms"]) == 90
+    score_micro(base_f, cand_f, {})
+    assert cand_f.result.risks["keyboard"] >= 75.0

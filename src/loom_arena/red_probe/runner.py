@@ -51,7 +51,13 @@ async def gateway_probe(
                 if last:
                     await asyncio.sleep(action.wait_ms / 1000)
                 last = slot
-                await gateway.submit(slots[slot], model.session, action, strategy.seed + i)
+                await gateway.submit(
+                    slots[slot],
+                    model.session,
+                    action,
+                    strategy.seed + i,
+                    strategy.kinematics_sim.swipe_duration_ms_range,
+                )
                 await asyncio.wait_for(bridge.received[slot].get(), cfg.gateway.timeout_sec)
     finally:
         for session in sessions:

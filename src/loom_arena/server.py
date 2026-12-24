@@ -1,5 +1,6 @@
 """Cloth hosting and telemetry endpoints. No analysis runs on the request path."""
 
+import asyncio
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -90,44 +91,49 @@ def create_app(config: ArenaConfig | None = None, store: SessionStore | None = N
 
     @app.post("/api/v1/sessions/{session_id}/end")
     async def end(session_id: str) -> dict[str, Any]:
-        session = db.end_session(session_id)
-        discarded = asm.flush(session_id)
+        def close_session() -> tuple[Session, int]:
+            with asm.lock:
+                return db.end_session(session_id), asm.flush(session_id)
+
+        session, discarded = await asyncio.to_thread(close_session)
         ws = online.pop(session_id, None)
         if ws:
             await ws.close()
         return {"session": session, "discarded": discarded}
 
     def ingest(batch: Batch, only: str | None = None) -> dict[str, int]:
-        ids = {p.session_id for p in batch.touch_points}
-        ids.update(s.session_id for s in batch.strokes)
-        ids.update(e.session_id for e in batch.ui_events)
-        for sid in ids:
-            if only and sid != only:
-                raise ValueError("Session mismatch")
-            if db.get_session(sid).ended_at_ms is not None:
-                raise ValueError("Session ended")
-        # Commit the pointer state only when the matching SQLite transaction succeeds.
-        trial = StrokeAssembler()
-        trial.pending = asm.pending.copy()
-        for key in {(p.session_id, p.pointer_id) for p in batch.touch_points}:
-            if key in trial.pending:
-                trial.pending[key] = trial.pending[key].copy()
-        strokes = list(batch.strokes)
-        for p in batch.touch_points:
-            if stroke := trial.feed(p):
-                strokes.append(stroke)
-        db.write(strokes, batch.ui_events)
-        asm.pending = trial.pending
-        return {"strokes": len(strokes), "ui_events": len(batch.ui_events)}
+        with asm.lock:
+            ids = {p.session_id for p in batch.touch_points}
+            ids.update(s.session_id for s in batch.strokes)
+            ids.update(e.session_id for e in batch.ui_events)
+            for sid in ids:
+                if only and sid != only:
+                    raise ValueError("Session mismatch")
+                if db.get_session(sid).ended_at_ms is not None:
+                    raise ValueError("Session ended")
+            # Commit the pointer state only when the matching SQLite transaction succeeds.
+            trial = StrokeAssembler()
+            trial.pending = asm.pending.copy()
+            for key in {(p.session_id, p.pointer_id) for p in batch.touch_points}:
+                if key in trial.pending:
+                    trial.pending[key] = trial.pending[key].copy()
+            strokes = list(batch.strokes)
+            for p in batch.touch_points:
+                if stroke := trial.feed(p):
+                    strokes.append(stroke)
+            db.write(strokes, batch.ui_events)
+            asm.pending = trial.pending
+            return {"strokes": len(strokes), "ui_events": len(batch.ui_events)}
 
     @app.post("/api/v1/ingest/batch")
     async def batch(body: Batch) -> dict[str, int]:
-        return ingest(body)
+        return await asyncio.to_thread(ingest, body)
 
     @app.websocket("/ws/cloth/{session_id}")
     async def channel(ws: WebSocket, session_id: str) -> None:
         try:
-            if db.get_session(session_id).ended_at_ms is not None:
+            session = await asyncio.to_thread(db.get_session, session_id)
+            if session.ended_at_ms is not None:
                 raise KeyError(session_id)
         except KeyError:
             await ws.close(code=1008)
@@ -136,8 +142,10 @@ def create_app(config: ArenaConfig | None = None, store: SessionStore | None = N
         online[session_id] = ws
         try:
             while True:
+                raw = await ws.receive_text()
                 try:
-                    counts = ingest(Batch.model_validate_json(await ws.receive_text()), session_id)
+                    payload = Batch.model_validate_json(raw)
+                    counts = await asyncio.to_thread(ingest, payload, session_id)
                     await ws.send_json({"type": "ack", **counts})
                 except (ValueError, KeyError, ValidationError, sqlite3.IntegrityError) as exc:
                     await ws.send_json({"type": "error", "detail": str(exc)})
@@ -165,9 +173,8 @@ def create_app(config: ArenaConfig | None = None, store: SessionStore | None = N
     @app.get("/cloth/chat")
     def cloth(request: Request) -> Response:
         if cfg.cloth.external_origin:
-            return RedirectResponse(
-                cfg.cloth.external_origin.rstrip("/") + request.url.path + "?" + request.url.query
-            )
+            query = f"?{request.url.query}" if request.url.query else ""
+            return RedirectResponse(cfg.cloth.external_origin.rstrip("/") + request.url.path + query)
         page = request.url.path.rstrip("/").split("/")[-1]
         return FileResponse(WEB / ("index.html" if page == "cloth" else page + ".html"))
 

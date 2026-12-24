@@ -1,4 +1,4 @@
-let prefs;
+let prefs=window.__LOOM_CLOTH_SETTINGS__;
 window.addEventListener("cloth:settings",e=>prefs=e.detail);
 export const emit=(event_type,payload)=>window.dispatchEvent(new CustomEvent("cloth:event",{detail:{event_type,payload}}));
 export const $=id=>document.getElementById(id);
@@ -42,7 +42,7 @@ export function landscape(i){
 const overlay=document.createElement("aside");
 overlay.hidden=true;
 document.body.append(overlay);
-prefs??={enabled:true,default_probability:.12,types:Object.keys(layout.overlay)};
+prefs??=window.__LOOM_CLOTH_SETTINGS__??{enabled:true,default_probability:.12,types:Object.keys(layout.overlay)};
 
 function popup(kind,interference_id){
   if(!overlay.hidden || !Object.hasOwn(layout.overlay,kind)) return;
@@ -63,11 +63,30 @@ function popup(kind,interference_id){
   }
   if(!slide) btn.onclick=()=>done(true);
   else {
-    btn.onpointerdown=e=>{if(e.clientX<innerWidth*.28)btn.setPointerCapture(e.pointerId)};
-    btn.onpointermove=e=>{if(btn.hasPointerCapture(e.pointerId))btn.style.setProperty("--x",Math.max(0,e.clientX-innerWidth*.18)+"px")};
-    btn.onpointerup=e=>{
-      if(btn.hasPointerCapture(e.pointerId)){done(e.clientX>=innerWidth*.82-2);btn.style.setProperty("--x","0px")}
+    let startX=null;
+    const reset=()=>{startX=null;btn.style.setProperty("--x","0px")};
+    btn.onpointerdown=e=>{
+      const r=btn.getBoundingClientRect(),thumb=Math.min(r.height,r.width*.4);
+      if(e.clientX<=r.left+Math.max(thumb*1.5,r.width*.35)){
+        startX=e.clientX;
+        btn.setPointerCapture(e.pointerId);
+      }
     };
+    btn.onpointermove=e=>{
+      if(startX==null||!btn.hasPointerCapture(e.pointerId))return;
+      const r=btn.getBoundingClientRect(),thumb=Math.min(r.height,r.width*.4);
+      const travel=Math.max(1,r.width-thumb);
+      btn.style.setProperty("--x",Math.min(travel,Math.max(0,e.clientX-startX))+"px");
+    };
+    btn.onpointerup=e=>{
+      if(startX==null||!btn.hasPointerCapture(e.pointerId))return;
+      const r=btn.getBoundingClientRect(),thumb=Math.min(r.height,r.width*.4);
+      const travel=Math.max(1,r.width-thumb);
+      const passed=(e.clientX-startX)/travel>=.88||e.clientX>=r.right-thumb*.65;
+      reset();
+      done(passed);
+    };
+    btn.onpointercancel=reset;
   }
 }
 window.addEventListener("cloth:inject",e=>popup(e.detail.kind,e.detail.interference_id));

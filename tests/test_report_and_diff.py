@@ -7,9 +7,13 @@ from xml.etree import ElementTree
 from typer.testing import CliRunner
 
 from loom_arena.cli import app
-from loom_arena.config import resolve_arena_config_path
+from loom_arena.config import load_config, resolve_arena_config_path
+from loom_arena.engine.analyzer import analyze
+from loom_arena.engine.baseline import synthetic_reference
 from loom_arena.report.diff import Change, changes
+from loom_arena.report.html_writer import write_html
 from loom_arena.report.json_writer import read_json
+from loom_arena.storage import SessionStore
 
 
 def invoke(*args):
@@ -92,3 +96,20 @@ def test_minimal(tmp_path, monkeypatch):
     invoke("demo-offline")
     path = next((tmp_path / "artifacts").rglob("arena_report.html"))
     assert "not_applicable" in check_html(path)
+
+
+def test_outlier_chart_clipping(tmp_path):
+    cfg = load_config()
+    with SessionStore(":memory:") as db:
+        ref = synthetic_reference(db, seed=1, slots=2, actions=20)
+        cand = synthetic_reference(db, seed=2, slots=2, actions=20, role="loom_candidate")
+        report = analyze(db, ref.run_id, cand.run_id, cfg.analysis)
+    report.charts["baseline"]["iai"] = [1.2 + 0.1 * (i % 4) for i in range(15)]
+    report.charts["candidate"]["iai"] = [1.5 + 0.1 * (i % 5) for i in range(30)] + [644.0]
+    report.charts["baseline"]["content"] = [(0.3 + 0.02 * i, 1800.0) for i in range(15)]
+    report.charts["candidate"]["content"] = [(0.4, 2200.0) for _ in range(30)] + [(0.8, 656000.0)]
+    out = tmp_path / "outlier_report.html"
+    write_html(report, out)
+    html = check_html(out)
+    assert html.count("截断 1 个离群点") == 2
+    assert ">644<" not in html and ">656<" not in html

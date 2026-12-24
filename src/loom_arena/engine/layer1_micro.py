@@ -7,6 +7,8 @@ from scipy import stats
 from ..config import Analysis
 from .features import EPS, Features, Sample, cv, number, skew, spearman, swipe_features
 
+MAX_ACTIVE_FLIGHT_MS = 2000.0
+
 
 def boundary(points: list[tuple[float, float, float]]) -> dict[str, Any]:
     if len(points) < 6:
@@ -33,9 +35,15 @@ def keystrokes(rows: list[dict[str, Any]]) -> dict[str, Any]:
         return {"status": "insufficient_data"}
     pairs = []
     flights = []
+    total_flights = 0
+    long_pauses = 0
     for row in rows:
         flight, distance = row.get("flight_ms"), row.get("prev_key_dist_px")
         if not number(flight) or flight <= 0:
+            continue
+        total_flights += 1
+        if flight > MAX_ACTIVE_FLIGHT_MS:
+            long_pauses += 1
             continue
         flights.append(flight)
         box = row.get("target_bbox_px")
@@ -47,6 +55,8 @@ def keystrokes(rows: list[dict[str, Any]]) -> dict[str, Any]:
     result: dict[str, Any] = {
         "status": "ok",
         "backspace_rate": sum(bool(r.get("is_backspace")) for r in rows) / len(rows),
+        "active_flight_count": len(flights),
+        "long_pause_rate": long_pauses / total_flights if total_flights else 0.0,
     }
     corr = spearman(pairs)
     result["fitts_corr"] = corr[0] if corr else None
@@ -138,7 +148,9 @@ def micro(sample: Sample, cfg: Analysis) -> Features:
     keys = [row for group in by_session.values() if len(group) >= 8 for row in group]
     m["keyboard"] = keystrokes(keys)
     values["flight_ms"] = [
-        row["flight_ms"] for row in keys if number(row.get("flight_ms")) and row["flight_ms"] > 0
+        float(row["flight_ms"])
+        for row in keys
+        if number(row.get("flight_ms")) and 0 < row["flight_ms"] <= MAX_ACTIVE_FLIGHT_MS
     ]
     if keys or "ok" in (m["swipe_status"], m["tap_status"]):
         out.result.status = "ok"

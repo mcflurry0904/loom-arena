@@ -6,7 +6,8 @@ import pytest
 from loom_arena.config import load_config
 from loom_arena.engine.analyzer import analyze
 from loom_arena.engine.baseline import compare, simulated_swipe, simulated_tap, synthetic_reference
-from loom_arena.engine.scorer import ensemble
+from loom_arena.engine.features import Features
+from loom_arena.engine.scorer import ensemble, score_matrix
 from loom_arena.ingest.virtual_scene_model import VirtualSceneModel
 from loom_arena.models import Run, Session
 from loom_arena.storage import SessionStore
@@ -72,3 +73,26 @@ def test_degenerate():
         report = analyze(db, ref.run_id, cand.run_id, load_config().analysis)
         assert report.verdict == "insufficient_data" and report.total_score is None
         assert report.layers["l3_matrix"].status == "not_applicable"
+
+
+def test_matrix_floor_mutex_gating():
+    def run_score(suppression: float, p_value: float) -> float:
+        f = Features()
+        f.result.status = "ok"
+        f.result.metrics.update(
+            mutex_suppression=suppression,
+            mutex_p_value=p_value,
+            switch_floor_ms=400.0,
+            sub100_rate=0.0,
+            travel_distance_corr=None,
+            travel_p=None,
+            slot_order_entropy=1.0,
+            macro_batch_size=4.0,
+            cohort_cosine=0.4,
+        )
+        f.chart["lanes"] = {"phone_01": [(0, 100)], "phone_02": [(500, 600)]}
+        score_matrix(f)
+        return f.result.risks["floor"]
+
+    assert run_score(-0.05, 0.5) <= 25.0
+    assert run_score(1.0, 0.0025) == 100.0

@@ -1,6 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from loom_arena.config import load_config
 from loom_arena.server import create_app
 from loom_arena.storage import SessionStore
 
@@ -30,8 +31,21 @@ def test_pages(api):
         src = api.get(f"/cloth/{name}.js").text
         assert "emit(" in src and "arena" not in src and "WebSocket" not in src
     sdk = api.get("/sdk/arena-bridge.js").text
-    for token in ("getCoalescedEvents", "__LOOM_NATIVE_TOUCH__", "cloth:event", "pagehide", "i<5"):
+    for token in (
+        "getCoalescedEvents",
+        "__LOOM_NATIVE_TOUCH__",
+        "cloth:event",
+        "pagehide",
+        "i<5",
+        "epoch(performance.now()) + offset",
+        "window.__LOOM_CLOTH_SETTINGS__",
+    ):
         assert token in sdk
+    assert "performance.timeOrigin+offset" not in sdk
+    shared = api.get("/cloth/shared.js").text
+    for token in ("window.__LOOM_CLOTH_SETTINGS__", "onpointercancel", "getBoundingClientRect"):
+        assert token in shared
+    assert "innerWidth*.82-2" not in shared
     layout = api.get("/cloth/layout.json").json()
     assert len(layout["cards"]) >= 40 and all(
         "key_" + c in layout["chat_dm"] for c in "abcdefghijklmnopqrstuvwxyz"
@@ -110,3 +124,18 @@ def test_role_and_complete_strokes(api):
         == 200
     )
     assert api.post(f"/api/v1/sessions/{sid}/end").json()["discarded"] == 1
+
+
+def test_external_origin_redirect():
+    cfg = load_config()
+    cfg.cloth.external_origin = "http://192.168.1.20:5173/"
+    with SessionStore(":memory:") as store, TestClient(create_app(cfg, store=store)) as client:
+        plain = client.get("/cloth/swipe", follow_redirects=False)
+        assert plain.status_code in (302, 307)
+        assert plain.headers["location"] == "http://192.168.1.20:5173/cloth/swipe"
+        with_query = client.get("/cloth/swipe?role=human_baseline", follow_redirects=False)
+        assert with_query.status_code in (302, 307)
+        assert (
+            with_query.headers["location"]
+            == "http://192.168.1.20:5173/cloth/swipe?role=human_baseline"
+        )

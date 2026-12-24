@@ -2,6 +2,7 @@ from math import ceil, dist, hypot
 from typing import Any
 
 import httpx
+import numpy as np
 
 from ..config import ArenaConfig
 from ..ingest.virtual_bridge import Slot, discover
@@ -34,19 +35,29 @@ class GatewayClient:
         return await discover(self.cfg, self.client)
 
     async def submit(
-        self, slot: Slot, session: Session, action: Action, seed: int
+        self,
+        slot: Slot,
+        session: Session,
+        action: Action,
+        seed: int,
+        swipe_duration_ms_range: tuple[float, float] = (430.0, 780.0),
     ) -> dict[str, Any]:
         w, h = slot.screen_resolution
         intent: dict[str, Any] = {"phone_id": slot.slot_id}
         if action.target == "swipe":
-            start, end = (0.2 * w, 0.4 * h), (0.8 * w, 0.4 * h)
-            if not action.like:
-                start, end = end, start
+            rng = np.random.default_rng(seed)
+            left = float(rng.uniform(0.16, 0.28) * w)
+            right = float(rng.uniform(0.72, 0.84) * w)
+            y0 = float(rng.uniform(0.32, 0.53) * h)
+            y1 = float(np.clip(y0 + rng.uniform(-0.05, 0.05) * h, 0.30 * h, 0.55 * h))
+            start = (left, y0) if action.like else (right, y0)
+            end = (right, y1) if action.like else (left, y1)
+            sampled_ms = round(float(rng.uniform(*swipe_duration_ms_range)))
             intent.update(
                 type="swipe",
                 start_px=start,
                 end_px=end,
-                duration_ms=swipe_duration(slot, start, end),
+                duration_ms=max(sampled_ms, swipe_duration(slot, start, end)),
             )
         else:
             box = (

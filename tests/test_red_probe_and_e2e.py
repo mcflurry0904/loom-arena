@@ -9,8 +9,10 @@ from loom_arena.config import Probe, load_config, load_strategy
 from loom_arena.engine.analyzer import analyze
 from loom_arena.engine.baseline import synthetic_reference
 from loom_arena.ingest.virtual_bridge import Slot
+from loom_arena.models import Session
 from loom_arena.red_probe.gateway_client import GatewayClient, swipe_duration
 from loom_arena.red_probe.runner import run_probe
+from loom_arena.red_probe.strategies import Action
 from loom_arena.storage import SessionStore
 
 SLOT = {
@@ -103,3 +105,36 @@ async def test_offline():
         assert old.total_score - new.total_score > 15
         for k in ["l2_session", "l3_matrix"]:
             assert old.layers[k].score - new.layers[k].score > 10
+
+
+async def test_gateway_swipe_diversity():
+    cfg = load_config(preset="virtual")
+    slot = Slot.model_validate(SLOT)
+    w, h = slot.screen_resolution
+    session = Session(
+        run_id="r", account_id="phone_01", slot_id="phone_01", scene="swipe_deck", screen_w=w, screen_h=h
+    )
+    intents = []
+
+    async def http(req):
+        payload = json.loads(req.content)
+        intents.append(payload["intent"])
+        return httpx.Response(200, json={"status": "completed", "dry_run": False})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(http)) as client:
+        gateway = GatewayClient(cfg, client)
+        for i in range(12):
+            like = i % 2 == 0
+            await gateway.submit(
+                slot, session, Action("swipe", 500.0, like=like), 100 + i, (430.0, 900.0)
+            )
+    assert len({tuple(item["start_px"]) for item in intents}) > 5
+    assert len({tuple(item["end_px"]) for item in intents}) > 5
+    assert len({item["duration_ms"] for item in intents}) > 3
+    for i, item in enumerate(intents):
+        sx, sy = item["start_px"]
+        ex, ey = item["end_px"]
+        assert 0.10 * w <= sx <= 0.90 * w and 0.10 * w <= ex <= 0.90 * w
+        assert 0.30 * h <= sy <= 0.55 * h and 0.30 * h <= ey <= 0.55 * h
+        assert (ex > sx) == (i % 2 == 0)
+        assert item["duration_ms"] >= swipe_duration(slot, (sx, sy), (ex, ey))

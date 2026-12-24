@@ -9,12 +9,13 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import signal, stats
 from scipy.integrate import trapezoid
-from scipy.interpolate import CubicSpline
+from scipy.interpolate import CubicSpline, PchipInterpolator
 
 from ..models import LayerResult, Session, TouchStroke, UiEvent
 
 Array = NDArray[np.float64]
 EPS = 1e-9
+_LOWPASS_SOS = signal.butter(4, 18.0, btype="low", fs=60.0, output="sos")
 
 
 @dataclass
@@ -74,13 +75,33 @@ def swipe_features(
     # Scale to a common viewport before comparing CSS pixels and virtual pixels.
     xy = data[idx, :2] * (1080 / width)
     grid = np.arange(0, duration + 1e-10, 1 / 60)
-    spline = CubicSpline(t, xy, axis=0)
-    path = spline(grid)
-    v = np.linalg.norm(spline(grid, 1), axis=1)
-    peak = float(v.max())
+    raw = np.asarray(PchipInterpolator(t, xy, axis=0)(grid), dtype=float)
+    u = grid / duration
+    basis = np.vander(u, min(4, len(grid)))
+    poly = basis @ np.linalg.lstsq(basis, raw, rcond=None)[0]
+    rem = raw - poly
+    if len(grid) > 15:
+        rem = np.asarray(signal.sosfiltfilt(_LOWPASS_SOS, rem, axis=0), dtype=float)
+    elif len(grid) >= 5:
+        win = min(7, len(grid) if len(grid) % 2 == 1 else len(grid) - 1)
+        rem = np.asarray(signal.savgol_filter(rem, win, 3, axis=0), dtype=float)
+    path = poly + rem
+    if len(grid) >= 7:
+        vel = np.asarray(
+            signal.savgol_filter(path, 7, 3, deriv=1, delta=1 / 60, axis=0), dtype=float
+        )
+        jrk = np.asarray(
+            signal.savgol_filter(path, 7, 3, deriv=3, delta=1 / 60, axis=0), dtype=float
+        )
+    else:
+        spline = CubicSpline(grid, path, axis=0)
+        vel = np.asarray(spline(grid, 1), dtype=float)
+        jrk = np.asarray(spline(grid, 3), dtype=float)
+    v = np.linalg.norm(vel, axis=1)
+    peak = float(np.max(v))
     if peak < 1e-3:
         return None
-    jerk = np.sum(spline(grid, 3) ** 2, axis=1)
+    jerk = np.sum(jrk**2, axis=1)
     ldlj = -math.log(duration**3 * trapezoid(jerk, grid) / peak**2 + EPS)
     # Signed normal residual from a cubic trend in cumulative arc length.
     dif = np.diff(path, axis=0)
@@ -112,7 +133,7 @@ def swipe_features(
         "residual_rms": float(np.sqrt(np.mean(residual**2)) / 1080),
         "curvature_entropy": entropy(hist, 12),
         "sign_flip_rate": float(np.mean(signs[1:] != signs[:-1])) if len(signs) > 1 else 0.0,
-        "velocity_peak_ratio": float(grid[v.argmax()] / duration),
+        "velocity_peak_ratio": float(grid[int(np.argmax(v))] / duration),
         "velocity_skew": skew(v),
         "swipe_duration_ms": duration * 1000,
     }

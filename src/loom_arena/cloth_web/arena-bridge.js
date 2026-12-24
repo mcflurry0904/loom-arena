@@ -94,14 +94,17 @@
         if(b-a<best){offset=pong.server_ts_ms-(a+b)/2;best=b-a}
       }
       const settings=await request("cloth/config");
-      const configure=()=>window.dispatchEvent(new CustomEvent("cloth:settings",{detail:settings.interference}));
+      const configure=()=>{
+        window.__LOOM_CLOTH_SETTINGS__=settings.interference;
+        window.dispatchEvent(new CustomEvent("cloth:settings",{detail:settings.interference}));
+      };
       configure();
       window.addEventListener("load",configure,{once:true});
       const run=cfg.run_id?{run_id:cfg.run_id}:await request("runs",{name:cfg.account_id||scene,role,
         baseline_source:role==="human_baseline"?"recorded_human":"gateway_probe"});
       const session=await request("sessions",{run_id:run.run_id,account_id:cfg.account_id||"phone",slot_id:cfg.slot_id||"phone_01",
         scene,device_kind:cfg.device_kind||"real_phone",screen_w:innerWidth,screen_h:innerHeight,
-        started_at_ms:performance.timeOrigin+offset,metadata:{role,offset_ms:offset,rtt_ms:best,dpr:devicePixelRatio}});
+        started_at_ms:epoch(performance.now()) + offset,metadata:{role,offset_ms:offset,rtt_ms:best,dpr:devicePixelRatio}});
       sid=session.session_id;
       bar.dataset.sessionId=sid;
       bar.dataset.runId=run.run_id;

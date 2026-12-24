@@ -106,10 +106,19 @@ def score_micro(base: Features, test: Features, drift: dict[str, Drift]) -> None
     if cliffs and m["tap_status"] == "ok":
         r["boundary"] = float(np.median(cliffs))
     keys = m["keyboard"]
-    if keys.get("fitts_corr") is not None:
-        r["keyboard"] = 0.7 * risk(1 - keys["fitts_corr"] / 0.45) + 0.3 * risk(
-            1 - keys["backspace_rate"] / 0.03
-        )
+    if keys.get("status") == "ok":
+        backspace_risk = risk(1 - keys["backspace_rate"] / 0.03)
+        pause_rate = float(keys.get("long_pause_rate", 0.0))
+        if keys.get("fitts_corr") is not None:
+            pause_risk = risk((pause_rate - 0.25) / 0.5)
+            r["keyboard"] = min(
+                100.0,
+                0.7 * risk(1 - keys["fitts_corr"] / 0.45)
+                + 0.3 * backspace_risk
+                + 0.5 * pause_risk,
+            )
+        elif pause_rate >= 0.5:
+            r["keyboard"] = 0.75 * risk((pause_rate - 0.2) / 0.55) + 0.25 * backspace_risk
     combine(
         layer, {"smoothness": 2, "curvature": 1.5, "velocity": 1.5, "tap": 0.6, "keyboard": 0.7}
     )
@@ -147,7 +156,8 @@ def score_matrix(test: Features) -> None:
         return
     m, r = layer.metrics, layer.risks
     r["mutex"] = risk(m["mutex_suppression"]) * min(1, 0.02 / m["mutex_p_value"])
-    r["floor"] = risk(m["switch_floor_ms"] / 250) * risk(1 - m["sub100_rate"] / 0.2) / 100
+    raw_floor = risk(m["switch_floor_ms"] / 250) * risk(1 - m["sub100_rate"] / 0.2) / 100
+    r["floor"] = raw_floor * max(0.25, r["mutex"] / 100)
     if m["travel_distance_corr"] is not None:
         r["travel"] = risk(m["travel_distance_corr"] / 0.45) * risk(1 - m["travel_p"] / 0.1) / 100
     if len(test.chart["lanes"]) > 2:
@@ -245,7 +255,7 @@ EVIDENCE = {
     "curvature": ("curvature_entropy", "sign_flip_rate"),
     "velocity": ("velocity_peak_ratio", "peak_std"),
     "tap": ("tap_median_ms", "tap_cv"),
-    "keyboard": ("fitts_corr", "backspace_rate"),
+    "keyboard": ("fitts_corr", "backspace_rate", "long_pause_rate"),
     "cadence": ("iai_cv", "ljung_box_p", "burstiness"),
     "content": ("content_dwell_corr", "read_corr"),
     "decisions": ("runs_z", "trigram_entropy"),
