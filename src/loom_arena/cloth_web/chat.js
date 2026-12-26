@@ -64,9 +64,22 @@ for(const id in layout.chat_dm){
   const label=quick?layout.quick[Number(id.at(-1))-1]:({backspace:"⌫",space:"空格",shift:"⇧",mode:"系统",enter:"发送"})[key]||key;
   btn.textContent=label;
   btn.className=quick?"quick":key.length===1?"letter":"special";
-  let down;
-  btn.onpointerdown=()=>{down=performance.now();focus()};
-  btn.onclick=()=>{
+  const downs=new Map();
+  btn.onpointerdown=e=>{
+    if(e.button!==0)return;
+    downs.set(e.pointerId,performance.now());
+    focus();
+  };
+  btn.onpointercancel=btn.onlostpointercapture=e=>downs.delete(e.pointerId);
+  // A second finger need not generate a compatibility click.
+  btn.onpointerup=e=>{
+    const down=downs.get(e.pointerId);
+    if(down==null)return;
+    downs.delete(e.pointerId);
+    press(down);
+  };
+  btn.onclick=e=>{if(e.detail===0)press(null)}; // keyboard / assistive activation
+  function press(down){
     if(key==="shift"){upper=!upper;keys.classList.toggle("upper",upper);return}
     if(key==="mode")return mode();
     if(key==="enter")return send();
@@ -74,7 +87,7 @@ for(const id in layout.chat_dm){
     if(key==="backspace")input.value=[...input.value].slice(0,-1).join("");
     else input.value+=key==="space"?" ":upper?label.toUpperCase():label;
     input.scrollLeft=input.scrollWidth;
-  };
+  }
   keys.append(btn);
   place(btn,id);
 }

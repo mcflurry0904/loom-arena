@@ -3,7 +3,7 @@
 import asyncio
 import sqlite3
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +20,7 @@ from .models import Batch, Run, Session, now_ms, uid
 from .storage import SessionStore
 
 WEB = Path(__file__).parent / "cloth_web"
+WS_CLOSED = (WebSocketDisconnect, RuntimeError, OSError)
 
 
 class Injection(Config):
@@ -98,7 +99,8 @@ def create_app(config: ArenaConfig | None = None, store: SessionStore | None = N
         session, discarded = await asyncio.to_thread(close_session)
         ws = online.pop(session_id, None)
         if ws:
-            await ws.close()
+            with suppress(*WS_CLOSED):
+                await ws.close()
         return {"session": session, "discarded": discarded}
 
     def ingest(batch: Batch, only: str | None = None) -> dict[str, int]:
@@ -106,11 +108,14 @@ def create_app(config: ArenaConfig | None = None, store: SessionStore | None = N
             ids = {p.session_id for p in batch.touch_points}
             ids.update(s.session_id for s in batch.strokes)
             ids.update(e.session_id for e in batch.ui_events)
+            widths = {}
             for sid in ids:
                 if only and sid != only:
                     raise ValueError("Session mismatch")
-                if db.get_session(sid).ended_at_ms is not None:
+                session = db.get_session(sid)
+                if session.ended_at_ms is not None:
                     raise ValueError("Session ended")
+                widths[sid] = session.screen_w
             # Commit the pointer state only when the matching SQLite transaction succeeds.
             trial = StrokeAssembler()
             trial.pending = asm.pending.copy()
@@ -119,7 +124,7 @@ def create_app(config: ArenaConfig | None = None, store: SessionStore | None = N
                     trial.pending[key] = trial.pending[key].copy()
             strokes = list(batch.strokes)
             for p in batch.touch_points:
-                if stroke := trial.feed(p):
+                if stroke := trial.feed(p, screen_w=widths[p.session_id]):
                     strokes.append(stroke)
             db.write(strokes, batch.ui_events)
             asm.pending = trial.pending
@@ -136,20 +141,26 @@ def create_app(config: ArenaConfig | None = None, store: SessionStore | None = N
             if session.ended_at_ms is not None:
                 raise KeyError(session_id)
         except KeyError:
-            await ws.close(code=1008)
+            with suppress(*WS_CLOSED):
+                await ws.close(code=1008)
             return
-        await ws.accept()
-        online[session_id] = ws
         try:
+            await ws.accept()
+            online[session_id] = ws
             while True:
-                raw = await ws.receive_text()
+                frame = await ws.receive()
+                if frame["type"] == "websocket.disconnect":
+                    return
+                raw = frame.get("text")
+                if raw is None:
+                    continue
                 try:
                     payload = Batch.model_validate_json(raw)
                     counts = await asyncio.to_thread(ingest, payload, session_id)
                     await ws.send_json({"type": "ack", **counts})
                 except (ValueError, KeyError, ValidationError, sqlite3.IntegrityError) as exc:
                     await ws.send_json({"type": "error", "detail": str(exc)})
-        except WebSocketDisconnect:
+        except WS_CLOSED:
             pass
         finally:
             if online.get(session_id) is ws:
@@ -157,10 +168,16 @@ def create_app(config: ArenaConfig | None = None, store: SessionStore | None = N
 
     @app.post("/api/v1/sessions/{session_id}/inject")
     async def inject(session_id: str, body: Injection) -> dict[str, str]:
-        if session_id not in online:
+        ws = online.get(session_id)
+        if ws is None:
             raise HTTPException(409, "Session offline")
         message = {"type": "interference.inject", "kind": body.kind, "interference_id": uid("pop")}
-        await online[session_id].send_json(message)
+        try:
+            await ws.send_json(message)
+        except WS_CLOSED as exc:
+            if online.get(session_id) is ws:
+                online.pop(session_id)
+            raise HTTPException(409, "Session offline") from exc
         return message
 
     @app.get("/sdk/arena-bridge.js")

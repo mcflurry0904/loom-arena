@@ -2,7 +2,9 @@
 
 import asyncio
 import re
+from contextlib import ExitStack
 from datetime import datetime
+from math import isfinite
 from pathlib import Path
 from typing import Annotated
 
@@ -16,7 +18,7 @@ from .config import (
     resolve_arena_config_path,
     strategy_directory,
 )
-from .models import ArenaReport
+from .models import ArenaReport, Run, Session
 from .storage import SessionStore
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
@@ -101,6 +103,17 @@ def report_run(
     return report
 
 
+def _check_baseline(db: SessionStore, baseline: str | None) -> None:
+    if baseline is None:
+        return
+    try:
+        run = db.get_run(baseline)
+    except KeyError as exc:
+        raise typer.BadParameter(f"Unknown baseline run: {baseline}") from exc
+    if run.role != "human_baseline":
+        raise typer.BadParameter("Expected a baseline run")
+
+
 @app.command()
 def probe(
     strategy: str = "naive_round_robin",
@@ -119,10 +132,92 @@ def probe(
     if actions_per_slot:
         cfg.probe.actions_per_slot = actions_per_slot
     with SessionStore(cfg.arena.db_path) as db:
-        if baseline and db.get_run(baseline).role != "human_baseline":
-            raise typer.BadParameter("Expected a baseline run")
+        _check_baseline(db, baseline)
         run = asyncio.run(run_probe(db, cfg, load_strategy(strategy, config)))
         typer.echo(f"{run.run_id}  {run.baseline_source}  strokes={len(db.strokes(run.run_id))}")
+        if baseline:
+            report_run(db, cfg, baseline, run.run_id)
+
+
+async def _capture(
+    db: SessionStore, cfg: ArenaConfig, run: Run, duration: float, slots: str | None
+) -> int:
+    import httpx
+
+    from .ingest.virtual_bridge import VirtualStageBridge, discover
+    from .red_probe.strategies import scenes
+
+    async with httpx.AsyncClient(timeout=cfg.gateway.timeout_sec) as client:
+        layout = await discover(cfg, client)
+    selected = list(layout) if slots is None else [s.strip() for s in slots.split(",")]
+    if not selected or not all(selected) or len(set(selected)) != len(selected):
+        raise typer.BadParameter("Expected one or more unique slot IDs", param_hint="--slots")
+    missing = set(selected) - layout.keys()
+    if missing:
+        raise typer.BadParameter(f"Unknown slots: {sorted(missing)}", param_hint="--slots")
+
+    projection = scenes(cfg.probe.model_copy(update={"slots": selected}))
+    run.metadata["capture"] = {"duration_sec": duration, "scenes": projection}
+    sessions = [
+        Session(
+            run_id=run.run_id,
+            account_id=sid,
+            slot_id=sid,
+            scene=scene,
+            device_kind="virtual_stage",
+            screen_w=layout[sid].screen_resolution[0],
+            screen_h=layout[sid].screen_resolution[1],
+            slot_pos_mm=layout[sid].center,
+        )
+        for sid, scene in projection.items()
+    ]
+    bridge = VirtualStageBridge(cfg, db, sessions, track_receipts=False)
+    db.create_run(run)
+    with ExitStack() as opened:
+        for session in sessions:
+            db.create_session(session)
+            opened.callback(db.end_session, session.session_id)
+        try:
+            async with bridge.listen():
+                typer.echo(
+                    f"{run.run_id}  recording {', '.join(selected)} for {duration:g}s (Ctrl+C to save)"
+                )
+                await asyncio.sleep(duration)
+        except (asyncio.CancelledError, KeyboardInterrupt):
+            # asyncio.run turns the first Ctrl+C into cancellation of this CLI task.
+            typer.echo("Interrupted, saving completed strokes.")
+    return bridge.stroke_count
+
+
+@app.command()
+def capture(
+    duration: Annotated[float, typer.Option(help="Recording time in seconds.")] = 60,
+    name: str = "weaver_live",
+    slots: Annotated[
+        str | None, typer.Option(help="Comma-separated IDs, default all discovered.")
+    ] = None,
+    baseline: str | None = None,
+    config: ConfigPath = None,
+    preset: Preset = None,
+) -> None:
+    """Record virtual stage touches without sending any control commands."""
+    import httpx
+    from websockets.exceptions import WebSocketException
+
+    if not isfinite(duration) or duration <= 0:
+        raise typer.BadParameter("Expected a positive finite duration", param_hint="--duration")
+    if not 1 <= len(name.strip()) <= 128:
+        raise typer.BadParameter("Expected 1 to 128 characters", param_hint="--name")
+    cfg = load_config(config, preset)
+    run = Run(name=name.strip(), role="loom_candidate", baseline_source="gateway_probe")
+    with SessionStore(cfg.arena.db_path) as db:
+        _check_baseline(db, baseline)
+        try:
+            count = asyncio.run(_capture(db, cfg, run, duration, slots))
+        except* (httpx.HTTPError, WebSocketException, OSError) as exc:
+            typer.echo(f"Capture failed: {exc.exceptions[0]}", err=True)
+            raise typer.Exit(1) from exc
+        typer.echo(f"{run.run_id}  {run.baseline_source}  strokes={count}")
         if baseline:
             report_run(db, cfg, baseline, run.run_id)
 

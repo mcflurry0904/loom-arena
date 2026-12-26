@@ -71,7 +71,7 @@
 ```
 
 服务端 `StrokeAssembler` 将同一 `session_id` + `pointer_id` 下从 `down` 到 `up` 的序列组装为一条 `TouchStroke`：
-- 总位移 < `24 px` 且持续时间 < `500 ms` 记为 `tap`（若 `target_id` 以 `key_` 开头则记为 `key_tap`）；否则记为 `swipe`。
+- 首尾位移 < `max(12, 0.022 × screen_w)` 且持续时间 < `500 ms` 记为 `tap`（若 `target_id` 以 `key_` 开头则记为 `key_tap`）。其余记为 `swipe`。屏宽与触点坐标使用相同单位，浏览器用 CSS 像素，虚拟舞台用设备像素。
 - 支持按完整 `TouchStroke` 批量上报或按原子 `TouchPoint` 流式上报。
 
 ## 4. 服务端 REST / WebSocket API（`:8790`）

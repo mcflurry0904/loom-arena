@@ -93,7 +93,7 @@ class VirtualSceneModel:
             last = next((p for p in reversed(t.points) if ts - p[2] >= 40), t.points[0])
             speed = abs(t.points[-1][0] - last[0]) / max(ts - last[2], 1)
             if t.kind == "swipe":
-                if abs(dx) < 0.24 * w and speed <= 0.65:
+                if abs(dx) < 0.24 * w and speed <= 0.65 * (w / 390.0):
                     return [self.event("swipe.rebound", ts, card_id=cid, drag_distance_px=abs(dx))]
                 decision = "like" if dx > 0 else "nope"
             elif y >= 0.62 * h:

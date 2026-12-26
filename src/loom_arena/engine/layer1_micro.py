@@ -5,7 +5,17 @@ import numpy as np
 from scipy import stats
 
 from ..config import Analysis
-from .features import EPS, Features, Sample, cv, number, skew, spearman, swipe_features
+from .features import (
+    EPS,
+    SWIPE_VECTOR,
+    Features,
+    Sample,
+    cv,
+    number,
+    skew,
+    spearman,
+    swipe_features,
+)
 
 MAX_ACTIVE_FLIGHT_MS = 2000.0
 
@@ -16,6 +26,8 @@ def boundary(points: list[tuple[float, float, float]]) -> dict[str, Any]:
     x, y, edge = np.array(points).T
     radii = np.hypot(x, y)
     q50, q80, q95 = np.quantile(radii, [0.5, 0.8, 0.95])
+    cliff = float((q95 - q80) / (q80 - q50 + EPS))
+    at_cutoff = (np.abs(radii - q95) <= 2) & (cliff < 0.35)
     eig = np.maximum(0, np.linalg.eigvalsh(np.cov([x, y])))
     sigma = max(EPS, np.sqrt(np.mean(radii**2) / 2))
     return {
@@ -24,8 +36,8 @@ def boundary(points: list[tuple[float, float, float]]) -> dict[str, Any]:
         "radius_median": float(q50),
         "eigenvalues": eig[::-1].tolist(),
         "anisotropy": float(eig[1] / (eig[0] + EPS)),
-        "boundary_cliff_index": float((q95 - q80) / (q80 - q50 + EPS)),
-        "p_edge": float(np.mean((radii.max() - radii <= 2) | (edge <= 2))),
+        "boundary_cliff_index": cliff,
+        "p_edge": float(np.mean(at_cutoff | (edge <= 2))),
         "rayleigh_ks": float(stats.kstest(radii, "rayleigh", args=(0, sigma)).statistic),
     }
 
@@ -37,11 +49,15 @@ def keystrokes(rows: list[dict[str, Any]]) -> dict[str, Any]:
     flights = []
     total_flights = 0
     long_pauses = 0
+    rollovers = 0
     for row in rows:
         flight, distance = row.get("flight_ms"), row.get("prev_key_dist_px")
-        if not number(flight) or flight <= 0:
+        if not number(flight) or flight < -300:
             continue
         total_flights += 1
+        if flight <= 0:
+            rollovers += 1
+            continue
         if flight > MAX_ACTIVE_FLIGHT_MS:
             long_pauses += 1
             continue
@@ -56,6 +72,7 @@ def keystrokes(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "status": "ok",
         "backspace_rate": sum(bool(r.get("is_backspace")) for r in rows) / len(rows),
         "active_flight_count": len(flights),
+        "rollover_rate": rollovers / total_flights if total_flights else 0.0,
         "long_pause_rate": long_pauses / total_flights if total_flights else 0.0,
     }
     corr = spearman(pairs)
@@ -87,9 +104,11 @@ def micro(sample: Sample, cfg: Analysis) -> Features:
     profiles = []
     for t in sample.strokes:
         w = widths.get(t.session_id, 1080)
-        area = [a * b for x, y, ts, a, b, _ in t.points if a is not None and b is not None]
-        if area:
-            areas.extend(area)
+        area = [
+            a * b for _, _, _, a, b, _ in t.points if number(a) and number(b) and a > 0 and b > 0
+        ]
+        areas.extend(area)
+        if len(area) > 1:
             envelopes.append(float(np.ptp(area) / max(EPS, np.mean(area))))
         if t.kind == "swipe":
             features = swipe_features(t, w)
@@ -97,7 +116,7 @@ def micro(sample: Sample, cfg: Analysis) -> Features:
                 row, power, profile = features
                 powers.append(power)
                 profiles.append(profile)
-                out.vectors.append(list(row.values()))
+                out.vectors.append([row[key] for key in SWIPE_VECTOR])
                 for key, val in row.items():
                     values[key].append(val)
             continue
@@ -113,9 +132,13 @@ def micro(sample: Sample, cfg: Analysis) -> Features:
             targets[t.target_id].append((dx, dy, edge))
             values["tap_radius"].append(float(np.hypot(dx, dy)))
     m["native_ellipse"] = (
-        {"status": "ok", "area_cv": cv(areas), "envelope_change": float(np.mean(envelopes))}
-        if areas
-        else {"status": "not_applicable"}
+        {
+            "status": "ok",
+            "area_cv": cv(areas),
+            "envelope_change": float(np.mean(envelopes)) if envelopes else None,
+        }
+        if len(areas) > 1
+        else {"status": "insufficient_data" if areas else "not_applicable"}
     )
     m["target_stats"] = {k: boundary(v) for k, v in targets.items()}
     m["swipes"] = len(powers)
@@ -125,6 +148,7 @@ def micro(sample: Sample, cfg: Analysis) -> Features:
             ldlj_mean=float(np.mean(values["ldlj"])),
             ldlj_iqr=float(stats.iqr(values["ldlj"])),
             peak_std=float(np.std(values["velocity_peak_ratio"])),
+            raw_dt_cv=float(np.median(values["raw_dt_cv"])),
         )
         out.chart.update(
             psd=np.mean(powers, axis=0).tolist(),

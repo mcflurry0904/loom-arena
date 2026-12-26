@@ -61,7 +61,9 @@ def test_offline_files(tmp_path, monkeypatch):
         assert "<polygon" in html
         json.dumps(json.loads(file.read_text(encoding="utf8")), allow_nan=False)
     old, new = reports
-    assert "loom-motion" in check_html(root / "naive_round_robin" / "arena_report.html")
+    html = check_html(root / "naive_round_robin" / "arena_report.html")
+    assert "loom-gateway" in html and "loom-motion" not in html
+    assert "window_mutex_p_value" in html and "decision_iai_sec" in html
     assert "IMPROVED" in check_html(root / "arena_diff.html")
     assert changes(new, old)[0].status == "REGRESSED"
     assert Change("x", 1, 2).status == "UNCHANGED"

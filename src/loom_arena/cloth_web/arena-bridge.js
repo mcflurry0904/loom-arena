@@ -52,19 +52,33 @@
       const r=node.getBoundingClientRect();
       return {target_id:node.dataset.targetId,target_bbox_px:[r.left,r.top,r.right,r.bottom]};
     }
-    let lastTarget={};
+    // cloth:event can fire inside pointerup (after capture), or a later click.
+    // Only use the dispatching event while its DOM dispatch is still in progress.
+    let interaction;
+    function interactionTarget(detail){
+      const id=detail.pointer_id??detail.pointerId??detail.payload?.pointer_id??detail.payload?.pointerId;
+      if(pointers.has(id))return pointers.get(id).hit;
+      if(interaction?.event.eventPhase&&(id==null||id===interaction.event.pointerId))return interaction.hit;
+      if(id==null&&pointers.size===1)return pointers.values().next().value.hit;
+      return {};
+    }
+    window.addEventListener("click",e=>{interaction={event:e,hit:target(e.target)}},true);
     for(const action of ["down","move","up","cancel"]){
       window.addEventListener("pointer"+action,e=>{
-        if(cfg.native_only)return;
         if(action==="down"){
           if(e.target.closest?.("[data-recorder]"))return;
-          lastTarget=target(e.target);
-          pointers.set(e.pointerId,lastTarget);
+          // Anchor each pointer to the same clock as UI events. Retain the
+          // sample deltas, including coalesced events, regardless of timestamp origin.
+          pointers.set(e.pointerId,{hit:target(e.target),at:epoch(performance.now()),stamp:e.timeStamp});
         }
-        if(!pointers.has(e.pointerId))return;
-        const all=action==="move"?e.getCoalescedEvents?.():null;
-        for(const p of all?.length?all:[e])add("touch_points",{action,pointer_id:e.pointerId,x_px:p.clientX,y_px:p.clientY,
-          ts_ms:epoch(p.timeStamp),pressure:p.pressure,...pointers.get(e.pointerId)});
+        const pointer=pointers.get(e.pointerId);
+        if(!pointer)return;
+        interaction={event:e,hit:pointer.hit};
+        if(!cfg.native_only){
+          const all=action==="move"?e.getCoalescedEvents?.():null;
+          for(const p of all?.length?all:[e])add("touch_points",{action,pointer_id:e.pointerId,x_px:p.clientX,y_px:p.clientY,
+            ts_ms:pointer.at+(p.timeStamp-pointer.stamp),pressure:p.pressure,...pointer.hit});
+        }
         if(action==="up"||action==="cancel")pointers.delete(e.pointerId);
       },{capture:true,passive:true});
     }
@@ -74,9 +88,9 @@
       touch_minor:p.touchMinor??p.touch_minor,pressure:p.pressure,...target(document.elementFromPoint(p.x_px??p.x,p.y_px??p.y))
     });
     window.addEventListener("cloth:event",({detail})=>{
-      const interaction=/^(chat.key_press|chat.input_focus|chat.msg_sent|swipe\.|card.photo|card.detail|interference.dismissed)/.test(detail.event_type);
+      const interactive=/^(chat\.key_press|chat\.input_focus|chat\.msg_sent|swipe\.|card\.photo|card\.detail|interference\.dismissed)/.test(detail.event_type);
       add("ui_events",{schema:"arena.event.v1",event_type:detail.event_type,ts_ms:epoch(performance.now()),
-        payload:{...(interaction?lastTarget:{}),...detail.payload}});
+        payload:{...(interactive?interactionTarget(detail):{}),...detail.payload}});
     });
     function connect(){
       ws=new WebSocket(base.replace(/^http/,"ws")+"/ws/cloth/"+encodeURIComponent(sid));
@@ -117,7 +131,7 @@
       connect();
       update();
       flush();
-      setInterval(flush,500);
+      const flushTimer=setInterval(flush,500);
       async function finish(href){
         ending=true;
         end.disabled=true;
@@ -126,6 +140,7 @@
           if(queue.length)throw Error("尚有未保存的操作");
           await request("sessions/"+sid+"/end",{});
           stopped=true;
+          clearInterval(flushTimer);
           ws.close();
           if(href)location.replace(href);
           else {

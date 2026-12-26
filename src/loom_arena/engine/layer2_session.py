@@ -21,7 +21,10 @@ def timing(intervals: list[float]) -> dict[str, Any]:
     avg, sd = x.mean(), x.std()
     z = x - avg
     periodic = bool(sd < EPS)
-    acf = [float(z[:-lag] @ z[lag:] / (z @ z)) if not periodic else 0.0 for lag in range(1, 6)]
+    lags = min(10, max(5, n // 5))
+    acf = [
+        float(z[:-lag] @ z[lag:] / (z @ z)) if not periodic else 0.0 for lag in range(1, lags + 1)
+    ]
     q = n * (n + 2) * sum(r * r / (n - i) for i, r in enumerate(acf, 1))
     # A constant clock is deterministic. Report the degeneracy alongside the limiting alarm.
     buckets = np.floor(np.cumsum([0.0, *intervals]) / 5)
@@ -32,7 +35,8 @@ def timing(intervals: list[float]) -> dict[str, Any]:
         "acf": acf,
         "max_abs_acf": max(map(abs, acf)),
         "ljung_box_q": None if periodic else q,
-        "ljung_box_p": 0.0 if periodic else float(stats.chi2.sf(q, 5)),
+        "ljung_box_p": 0.0 if periodic else float(stats.chi2.sf(q, lags)),
+        "ljung_box_lags": lags,
         "constant_iai": periodic,
         "iai_cv": cv(x),
         "burstiness": float((sd - avg) / max(EPS, sd + avg)),
@@ -59,26 +63,32 @@ def runs(labels: list[str]) -> dict[str, Any]:
     }
 
 
+DECISION_EVENTS = {"swipe.decision", "chat.msg_sent", "card.photo_switch", "card.detail_toggle"}
+LIKE, NOPE = 3, 4
 STATES = {
     "card.shown": 0,
     "card.photo_switch": 1,
     "card.detail_toggle": 2,
     "chat.msg_received": 5,
-    "chat.input_focus": 5,
     "chat.key_press": 6,
     "chat.msg_sent": 7,
     "interference.dismissed": 8,
+    "chat.input_focus": 9,
+    "swipe.rebound": 10,
+    "chat.scroll": 11,
 }
+N_STATES = 1 + max(*STATES.values(), LIKE, NOPE)
 
 
 def markov(sequences: list[list[int]], reference: Array | None = None) -> dict[str, Any]:
-    counts = np.zeros((9, 9))
+    counts = np.zeros((N_STATES, N_STATES))
     for seq in sequences:
         for a, b in itertools.pairwise(seq):
             counts[a, b] += 1
     weights = counts.sum(axis=1) / max(1, counts.sum())
-    p = (counts + 0.05) / (counts.sum(axis=1, keepdims=True) + 0.45)
-    rate = sum(w * entropy(row, 9) for w, row in zip(weights, p))
+    p = counts + 0.05
+    p /= p.sum(axis=1, keepdims=True)
+    rate = sum(w * entropy(row, N_STATES) for w, row in zip(weights, p))
     jsd = None
     if reference is not None and counts.sum():
         jsd = float(weights @ np.square(jensenshannon(p, reference, base=2, axis=1)))
@@ -97,16 +107,23 @@ def session_features(sample: Sample, cfg: Analysis, reference: Array | None = No
     summaries = []
     states = []
     content = []
+    likes = decisions = 0
     for sid in sorted(starts.keys() | events.keys()):
         seq = []
         choices = []
         pairs = []
         reads = []
         incoming = None
-        intervals = (np.diff(sorted(starts[sid])) / 1000).tolist()
+        ordered = sorted(events[sid], key=lambda e: e.ts_ms)
+        times = [e.ts_ms for e in ordered if e.event_type in DECISION_EVENTS]
+        raw = sorted(starts[sid])
+        out.values["iai_sec"].extend((np.diff(raw) / 1000).tolist())
+        intervals = (np.diff(times or raw) / 1000).tolist()
+        out.values["decision_iai_sec"].extend(intervals)
         row = timing(intervals)
-        out.values["iai_sec"].extend(intervals)
-        for event in sorted(events[sid], key=lambda e: e.ts_ms):
+        row["iai_source"] = "decision" if times else "touch"
+        row["decision_iai_median_sec"] = float(np.median(intervals)) if intervals else None
+        for event in ordered:
             k, d = event.event_type, event.payload
             if k in STATES:
                 seq.append(STATES[k])
@@ -114,7 +131,7 @@ def session_features(sample: Sample, cfg: Analysis, reference: Array | None = No
                 label = d.get("decision")
                 if label in ("like", "nope"):
                     choices.append(label)
-                seq.append(4 if label == "nope" else 3)
+                seq.append(NOPE if label == "nope" else LIKE)
                 if number(d.get("card_complexity")) and number(d.get("dwell_before_decision_ms")):
                     pairs.append((d["card_complexity"], d["dwell_before_decision_ms"]))
                     out.values["content_dwell_ms"].append(d["dwell_before_decision_ms"])
@@ -129,12 +146,15 @@ def session_features(sample: Sample, cfg: Analysis, reference: Array | None = No
         content.extend(pairs)
         states.append(seq)
         decision = runs(choices)
+        likes += choices.count("like")
+        decisions += len(choices)
+        row["like_ratio"] = choices.count("like") / len(choices) if choices else None
         row.update({k: v for k, v in decision.items() if k != "status"})
         row["runs_status"] = decision["status"]
         for key, points in (("content_dwell_corr", pairs), ("read_corr", reads)):
             rho = spearman(points)
             row[key] = rho[0] if rho else None
-        row["actions"] = len(starts[sid])
+        row["actions"] = max(len(raw), len(times))
         summaries.append(row)
     for key in (
         "max_abs_acf",
@@ -152,6 +172,10 @@ def session_features(sample: Sample, cfg: Analysis, reference: Array | None = No
         vals = [r[key] for r in summaries if r.get(key) is not None]
         m[key] = float(np.median(vals)) if vals else None
     m["sessions"] = summaries
+    m["decision_count"] = decisions
+    m["like_ratio"] = likes / decisions if decisions else None
+    decision_iai = out.values["decision_iai_sec"]
+    m["decision_iai_median_sec"] = float(np.median(decision_iai)) if decision_iai else None
     m.update(markov(states, reference))
     popup = out.values["reaction_ms"]
     if popup:
@@ -161,11 +185,12 @@ def session_features(sample: Sample, cfg: Analysis, reference: Array | None = No
             fast_reaction=bool(np.median(popup) < 280 or (len(popup) > 1 and cv(popup) < 0.12)),
         )
     m["popup_status"] = "ok" if popup else "not_applicable"
-    acfs = [r["acf"] for r in summaries if "acf" in r]
+    # Keep the fixed five-lag SVG axis even when sessions use different test orders.
+    acfs = [r["acf"][:5] for r in summaries if "acf" in r]
     out.chart.update(
         acf=np.mean(acfs, axis=0).tolist() if acfs else [],
         content=content[:500],
-        iai=out.values["iai_sec"][:500],
+        iai=decision_iai[:500],
     )
     if any(r["actions"] >= cfg.min_actions_for_l2 for r in summaries):
         out.result.status = "ok"

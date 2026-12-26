@@ -8,8 +8,7 @@ Loom 体系的**业务级红蓝对抗风控靶场**。
 
 | 仓库 | 回答什么问题 | 默认端口 |
 | :--- | :--- | :--- |
-| `loom-motion` | 轨迹规划、单应性标定、安全护栏、G-code 编译 | (库) |
-| `loom-gateway` | 多机柜并发锁、急停直通、统一控制面 | `:8760` |
+| `loom-gateway` | 轨迹规划、单应性标定、安全护栏、G-code 编译、多机柜并发锁、急停直通 | `:8760` |
 | `virtual-loom-3d` | 1:1 3D 硬件仿真、虚拟 GRBL、双虚拟相机与触控穿透 | `:8770` / `:8761` |
 | `loom-eval` | 硬件与驱动保真度示波器（标定准不准、延迟对不对、断不断触） | `:8780` |
 | `loom-arena` (本仓库) | **像不像真人、会不会暴露背后只有一只机械臂** | **`:8790`** |
@@ -103,6 +102,19 @@ pwsh -File .\scripts\virtual.ps1 -Baseline run_替换为真实编号
 
 如已手工启动上游，先确认 8770 和 8761 由 `virtual-loom serve --preset matrix_8` 提供，8760 由 `loom-gateway serve --preset virtual` 提供。在各自仓库运行这两条命令，避免误读同名预设。
 
+## 旁路录制 Weaver 巡航
+
+Weaver 正在虚拟舞台巡航时，可直接运行 `capture`。它通过 GET 发现槽位，再订阅 `virtual-loom-3d` 的触控流，无需启动 Arena 网页服务，也不会向网关或舞台发送控制指令。
+
+```powershell
+loom-arena capture --duration 60
+loom-arena capture --preset virtual --duration 120 --name weaver_live --slots phone_01,phone_02 --baseline run_替换为真实编号
+```
+
+默认录制发现的全部槽位，支持 `--config` 指定工作区覆盖配置。到时或按一次 `Ctrl+C` 后，已闭合的触控会保存在候选实验中，来源为 `gateway_probe`。传入 `--baseline` 会自动生成 JSON 和 HTML 报告。
+
+触控坐标和 `ts_ms` 来自舞台。划卡、按键等业务事件由 `VirtualSceneModel` 按所选槽位顺序及 `probe.scenario_mix` 推算，前一组为划卡，剩余为聊天。解读会话指标前请核对该映射与实际场景是否一致。
+
 ## 数据和报告
 
 - `loom-arena demo-offline` 在 `artifacts/<时间>_demo/` 生成两个策略子目录和 `arena_diff.html`。其中 `synthetic_reference` 只用于确定性回归，风险分不代表真实平台的封禁概率。
@@ -110,4 +122,6 @@ pwsh -File .\scripts\virtual.ps1 -Baseline run_替换为真实编号
 - `loom-arena diff old.json new.json --html arena_diff.html` 比较两次报告。分差按未舍入值计算，降低或升高至少 3 分分别标为 IMPROVED 或 REGRESSED。
 - `loom-arena export <编号> run.jsonl` 导出会话，`loom-arena replay run.jsonl` 在新数据库中回放。保留原始编号、时间与来源，主键冲突时整批回滚。
 - 网页坐标采用 CSS 像素，虚拟端使用设备像素。L1 统一换算到宽 1080 的坐标系。原生壳如独立提供整条触控流，可设置 `window.LOOM_ARENA_CONFIG.native_only = true` 关闭浏览器指针采集，避免双计。
-- L1 比较运动、落点和键盘特征。L2 在会话内计算时间间隔和决策游程。L3 将并发定义为至少两台不同设备同时处于触屏态的墙钟时间，按槽合并后进行独立环移。图中保留长间隔，距离相关检验只用 3000 ms 以内的切换。ML 仅用基线训练，少于 20 条有效基线滑动或 6 条候选滑动时跳过。
+- L1 比较运动、落点、击键与原生接触椭圆，另列重采样前的时间间隔抖动。L2 优先统计划卡、切图、详情和发消息之间的决策间隔，缺少业务事件时使用触控起始间隔。
+- L3 对原始触屏区间和前扩 500 ms、后扩 1500 ms 的活跃窗口分别做跨槽互斥检验。5 秒桶用于判断同步或排他轮班。距离相关检验只看 3000 ms 内的切换，近远组第 10 百分位耗时差保留较长停顿。
+- ML 仅用基线训练，以五折留出分数标定阈值，并检查多数滑动特征的离散度是否跌至基线的 45% 以下。少于 20 条有效基线滑动或 6 条候选滑动时跳过 ML。

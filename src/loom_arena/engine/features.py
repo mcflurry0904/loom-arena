@@ -15,6 +15,17 @@ from ..models import LayerResult, Session, TouchStroke, UiEvent
 
 Array = NDArray[np.float64]
 EPS = 1e-9
+# Keep the model input stable when adding diagnostic measurements.
+SWIPE_VECTOR = (
+    "ldlj",
+    "tremor_psd_ratio",
+    "residual_rms",
+    "curvature_entropy",
+    "sign_flip_rate",
+    "velocity_peak_ratio",
+    "velocity_skew",
+    "swipe_duration_ms",
+)
 _LOWPASS_SOS = signal.butter(4, 18.0, btype="low", fs=60.0, output="sos")
 
 
@@ -72,6 +83,8 @@ def swipe_features(
     duration = float(t[-1])
     if len(t) < 6 or not 0.08 <= duration <= 60:
         return None
+    # Preserve duplicate sample times here, before interpolation erases jitter.
+    raw_dt_cv = cv(np.diff(data[:, 2]))
     # Scale to a common viewport before comparing CSS pixels and virtual pixels.
     xy = data[idx, :2] * (1080 / width)
     grid = np.arange(0, duration + 1e-10, 1 / 60)
@@ -136,6 +149,7 @@ def swipe_features(
         "velocity_peak_ratio": float(grid[int(np.argmax(v))] / duration),
         "velocity_skew": skew(v),
         "swipe_duration_ms": duration * 1000,
+        "raw_dt_cv": raw_dt_cv,
     }
     if not np.isfinite(list(metrics.values())).all():
         return None

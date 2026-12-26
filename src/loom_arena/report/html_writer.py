@@ -158,7 +158,13 @@ def write_html(report: ArenaReport, path: Path) -> None:
         if i == 2:
             body += figures[4]
         if i < 2:
-            timing = {"iai_sec", "reaction_ms", "read_latency_ms", "content_dwell_ms"}
+            timing = {
+                "iai_sec",
+                "decision_iai_sec",
+                "reaction_ms",
+                "read_latency_ms",
+                "content_dwell_ms",
+            }
             body += table(
                 ["分布", "基线中位数", "候选中位数", "KS D", "KS p", "标准化 W", "风险"],
                 [

@@ -9,7 +9,7 @@ from loom_arena.models import UiEvent
 def test_intervals():
     for seq in [[1, 1.2] * 40, [1] * 80]:
         t = timing(seq)
-        assert t["ljung_box_p"] < 0.05 and t["burstiness"] < -0.7 and len(t["acf"]) == 5
+        assert t["ljung_box_p"] < 0.05 and t["burstiness"] < -0.7 and len(t["acf"]) == 10
     assert timing([1])["status"] == "insufficient_data"
     assert timing([1] * 40 + [100])["burstiness"] > 0
     r = runs(["like", "nope"] * 32)

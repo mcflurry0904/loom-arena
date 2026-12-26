@@ -47,12 +47,21 @@ async def discover(config: ArenaConfig, client: httpx.AsyncClient) -> dict[str, 
 
 
 class VirtualStageBridge:
-    def __init__(self, config: ArenaConfig, store: SessionStore, sessions: list[Session]):
+    def __init__(
+        self,
+        config: ArenaConfig,
+        store: SessionStore,
+        sessions: list[Session],
+        *,
+        track_receipts: bool = True,
+    ):
         self.stage = config.virtual_stage
         self.store = store
         self.scenes = {s.slot_id: VirtualSceneModel(s) for s in sessions}
         self.assembler = StrokeAssembler()
-        self.received = {key: asyncio.Queue[str]() for key in self.scenes}
+        self.stroke_count = 0
+        # Only the active probe waits on individual acknowledgements.
+        self.received = {key: asyncio.Queue[str]() for key in self.scenes} if track_receipts else {}
 
     def consume(self, raw: str | bytes, slot_id: str | None = None) -> None:
         if isinstance(raw, bytes):
@@ -75,11 +84,13 @@ class VirtualStageBridge:
             )
         except (KeyError, TypeError, ValidationError, json.JSONDecodeError):
             return
-        stroke = self.assembler.feed(point)
+        stroke = self.assembler.feed(point, screen_w=scene.session.screen_w)
         if stroke:
             events = scene.handle(stroke)
             self.store.write([stroke], events)
-            self.received[slot].put_nowait(stroke.stroke_id)
+            self.stroke_count += 1
+            if slot in self.received:
+                self.received[slot].put_nowait(stroke.stroke_id)
 
     async def _read(self, stream: AsyncIterable[str | bytes], slot: str | None) -> None:
         async for frame in stream:

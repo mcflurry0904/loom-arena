@@ -53,7 +53,8 @@ def test_proof():
         bot = analyze(db, ref.run_id, test.run_id, cfg)
         assert bot.total_score >= 70 and bot.verdict == "HIGH_RISK", bot.total_score
         assert all(layer.score > 50 for layer in bot.layers.values())
-        assert {h.target_repo for h in bot.hints} == {"loom-motion", "weaver"}
+        assert {h.target_repo for h in bot.hints} == {"loom-gateway", "weaver"}
+        assert any("motion/kinematics.py" in h.parameter for h in bot.hints)
         assert bot.baseline_source == "synthetic_reference"
         assert sum(bot.attribution.values()) == pytest.approx(bot.total_score)
         assert any("mutex_p_value" in hint.finding for hint in bot.hints)

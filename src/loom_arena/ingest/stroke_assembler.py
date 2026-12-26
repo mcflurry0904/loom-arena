@@ -19,7 +19,7 @@ class StrokeAssembler:
                 del self.pending[key]
             return len(keys)
 
-    def feed(self, p: TouchPoint) -> TouchStroke | None:
+    def feed(self, p: TouchPoint, screen_w: int = 1080) -> TouchStroke | None:
         with self.lock:
             key = p.session_id, p.pointer_id
             if p.action == "down":
@@ -42,8 +42,10 @@ class StrokeAssembler:
                 return None
             self.pending.pop(key)
             first = seq[0]
+            # Web sessions use CSS pixels, stage sessions use device pixels.
+            threshold = max(12.0, 0.022 * screen_w)
             tap = (
-                hypot(first.x_px - p.x_px, first.y_px - p.y_px) < 24
+                hypot(first.x_px - p.x_px, first.y_px - p.y_px) < threshold
                 and p.ts_ms - first.ts_ms < 500
             )
             return TouchStroke(
