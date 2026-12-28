@@ -1,4 +1,4 @@
-"""Deterministic semantic projection of captured pixels onto the two Cloth layouts."""
+"""按两套手机布局推算点中了什么。触控来自舞台，卡片和聊天含义来自布局。"""
 
 import json
 from math import dist

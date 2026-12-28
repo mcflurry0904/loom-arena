@@ -1,4 +1,4 @@
-"""Wire contracts and analysis output. All timestamps are epoch milliseconds."""
+"""手机、舞台和评分报告共用的数据格式。时间戳统一用从 Unix 纪元起算的毫秒数。"""
 
 import json
 import time

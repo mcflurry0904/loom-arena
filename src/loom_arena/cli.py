@@ -1,8 +1,8 @@
-"""Command line entry point for recording, replay and offline comparisons."""
+"""命令行和网页共用采集、评分和报告。"""
 
 import asyncio
 import re
-from contextlib import ExitStack
+import socket
 from datetime import datetime
 from math import isfinite
 from pathlib import Path
@@ -18,7 +18,8 @@ from .config import (
     resolve_arena_config_path,
     strategy_directory,
 )
-from .models import ArenaReport, Run, Session
+from .ingest.capture import record as _capture
+from .models import ArenaReport, Run
 from .storage import SessionStore
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
@@ -28,7 +29,7 @@ Preset = Annotated[str | None, typer.Option("--preset", "-p")]
 
 @app.command()
 def validate_config(config: ConfigPath = None, preset: Preset = None) -> None:
-    """Validate the arena, selected preset and all named strategies."""
+    """检查配置、预设和所有考试策略。"""
     cfg = load_config(config, preset)
     path = resolve_arena_config_path(config)
     names = [
@@ -38,14 +39,49 @@ def validate_config(config: ConfigPath = None, preset: Preset = None) -> None:
     typer.echo(f"OK {path} [{preset or 'default'}] :{cfg.arena.port} {', '.join(names)}")
 
 
+def _console_port(bind: str, ports: tuple[int, ...]) -> int | None:
+    """双击启动时，先确认浏览器要访问的地址没有被其他服务占用。"""
+    import httpx
+
+    from .server import open_console
+
+    for port in ports:
+        # Windows 可能允许 0.0.0.0 监听成功，但 127.0.0.1 仍然指向 Weaver。
+        try:
+            for host in dict.fromkeys(("127.0.0.1", bind)):
+                with socket.socket() as probe:
+                    probe.bind((host, port))
+            return port
+        except OSError:
+            pass
+
+        url = f"http://127.0.0.1:{port}/"
+        try:
+            response = httpx.get(url, timeout=1.5, trust_env=False)
+            if response.is_success and "/console/arena.js" in response.text:
+                typer.echo(f"考场已经启动，正在打开 {url}")
+                if not open_console(url):
+                    raise typer.Exit(1)
+                return None
+        except httpx.HTTPError:
+            pass
+        typer.echo(f"端口 {port} 已被其他服务占用或不可用。")
+
+    typer.echo("请用 loom-arena serve --open --port 8792 指定一个空闲端口。", err=True)
+    raise typer.Exit(1)
+
+
 @app.command()
 def serve(
     config: ConfigPath = None,
     preset: Preset = None,
     host: str | None = None,
     port: int | None = None,
+    open_browser: Annotated[
+        bool, typer.Option("--open", help="启动成功后打开电脑控制台。")
+    ] = False,
 ) -> None:
-    """Serve the two web scenes, recorder and ingestion API."""
+    """打开考场服务，同时提供电脑控制台和手机录制页。"""
     import uvicorn
 
     from .server import create_app
@@ -53,14 +89,29 @@ def serve(
     cfg = load_config(config, preset)
     bind = host or cfg.arena.host
     listen_port = port or cfg.arena.port
+    if open_browser and bind in {"0.0.0.0", "127.0.0.1", "localhost"}:
+        # 仅独立默认启动可以换端口，工作区、预设和显式参数保持原样。
+        fallback = listen_port == 8790 and config is None and preset is None and port is None
+        selected = _console_port(bind, (8790, 8791) if fallback else (listen_port,))
+        if selected is None:
+            return
+        if selected != listen_port:
+            typer.echo(f"已为考场改用端口 {selected}，原来的服务会继续运行。")
+        listen_port = selected
     local = "127.0.0.1" if bind == "0.0.0.0" else bind
+    cfg.arena.host, cfg.arena.port = bind, listen_port
+    typer.echo(f"考场控制台  http://{local}:{listen_port}/")
     typer.echo(f"Cloth  http://{local}:{listen_port}/cloth/    SQLite  {cfg.arena.db_path}")
-    uvicorn.run(create_app(cfg), host=bind, port=listen_port)
+    uvicorn.run(
+        create_app(cfg, config_path=config, open_browser=open_browser),
+        host=bind,
+        port=listen_port,
+    )
 
 
 @app.command()
 def runs(config: ConfigPath = None, preset: Preset = None) -> None:
-    """List stored run IDs, provenance and counts."""
+    """列出考卷的编号、备注、来源与动作数。"""
     with SessionStore(load_config(config, preset).arena.db_path) as db:
         for r in db.list_runs():
             typer.echo(
@@ -70,14 +121,14 @@ def runs(config: ConfigPath = None, preset: Preset = None) -> None:
 
 @app.command()
 def export(run_id: str, path: Path, config: ConfigPath = None) -> None:
-    """Export one run as JSONL."""
+    """导出一份考卷的原始数据。"""
     with SessionStore(load_config(config).arena.db_path) as db:
         db.export_jsonl(run_id, path)
 
 
 @app.command()
 def replay(path: Path, config: ConfigPath = None) -> None:
-    """Import a JSONL recording without changing its provenance or IDs."""
+    """导入录制文件，保留原始来源和编号。"""
     with SessionStore(load_config(config).arena.db_path) as db:
         typer.echo(db.import_jsonl(path).run_id)
 
@@ -98,6 +149,7 @@ def report_run(
     directory = output or cfg.arena.artifacts_dir / f"{timestamp()}_{name}"
     write_json(report, directory / "arena_report.json")
     write_html(report, directory / "arena_report.html")
+    store.remember(report)
     typer.echo(f"{name}  {report.verdict}  {score(report.total_score)}  {report.baseline_source}")
     typer.echo(str(directory / "arena_report.html"))
     return report
@@ -123,7 +175,7 @@ def probe(
     actions_per_slot: Annotated[int | None, typer.Option(min=1)] = None,
     baseline: str | None = None,
 ) -> None:
-    """Execute a seeded simulation or a probe against a virtual rack."""
+    """运行内置探针，选择离线模拟或空闲虚拟机柜。"""
     from .red_probe.runner import run_probe
 
     cfg = load_config(config, preset)
@@ -139,56 +191,6 @@ def probe(
             report_run(db, cfg, baseline, run.run_id)
 
 
-async def _capture(
-    db: SessionStore, cfg: ArenaConfig, run: Run, duration: float, slots: str | None
-) -> int:
-    import httpx
-
-    from .ingest.virtual_bridge import VirtualStageBridge, discover
-    from .red_probe.strategies import scenes
-
-    async with httpx.AsyncClient(timeout=cfg.gateway.timeout_sec) as client:
-        layout = await discover(cfg, client)
-    selected = list(layout) if slots is None else [s.strip() for s in slots.split(",")]
-    if not selected or not all(selected) or len(set(selected)) != len(selected):
-        raise typer.BadParameter("Expected one or more unique slot IDs", param_hint="--slots")
-    missing = set(selected) - layout.keys()
-    if missing:
-        raise typer.BadParameter(f"Unknown slots: {sorted(missing)}", param_hint="--slots")
-
-    projection = scenes(cfg.probe.model_copy(update={"slots": selected}))
-    run.metadata["capture"] = {"duration_sec": duration, "scenes": projection}
-    sessions = [
-        Session(
-            run_id=run.run_id,
-            account_id=sid,
-            slot_id=sid,
-            scene=scene,
-            device_kind="virtual_stage",
-            screen_w=layout[sid].screen_resolution[0],
-            screen_h=layout[sid].screen_resolution[1],
-            slot_pos_mm=layout[sid].center,
-        )
-        for sid, scene in projection.items()
-    ]
-    bridge = VirtualStageBridge(cfg, db, sessions, track_receipts=False)
-    db.create_run(run)
-    with ExitStack() as opened:
-        for session in sessions:
-            db.create_session(session)
-            opened.callback(db.end_session, session.session_id)
-        try:
-            async with bridge.listen():
-                typer.echo(
-                    f"{run.run_id}  recording {', '.join(selected)} for {duration:g}s (Ctrl+C to save)"
-                )
-                await asyncio.sleep(duration)
-        except (asyncio.CancelledError, KeyboardInterrupt):
-            # asyncio.run turns the first Ctrl+C into cancellation of this CLI task.
-            typer.echo("Interrupted, saving completed strokes.")
-    return bridge.stroke_count
-
-
 @app.command()
 def capture(
     duration: Annotated[float, typer.Option(help="Recording time in seconds.")] = 60,
@@ -200,7 +202,7 @@ def capture(
     config: ConfigPath = None,
     preset: Preset = None,
 ) -> None:
-    """Record virtual stage touches without sending any control commands."""
+    """旁路录制虚拟舞台触控，全程只读。"""
     import httpx
     from websockets.exceptions import WebSocketException
 
@@ -230,7 +232,7 @@ def analyze(
     preset: Preset = None,
     output: Path | None = None,
 ) -> None:
-    """Analyze an existing pair of runs and write JSON + HTML."""
+    """比较标准卷和待测卷，导出 JSON 和单文件体检报告。"""
     cfg = load_config(config, preset)
     with SessionStore(cfg.arena.db_path) as db:
         report_run(db, cfg, baseline, candidate, output)
@@ -254,7 +256,7 @@ def display_diff(old: ArenaReport, new: ArenaReport, html: Path | None) -> None:
 
 @app.command()
 def diff(old_json: Path, new_json: Path, html: Path | None = None) -> None:
-    """Compare two JSON reports."""
+    """比较两份报告，查看哪些分数发生变化。"""
     from .report.json_writer import read_json
 
     display_diff(read_json(old_json), read_json(new_json), html)
@@ -262,7 +264,7 @@ def diff(old_json: Path, new_json: Path, html: Path | None = None) -> None:
 
 @app.command()
 def demo_offline(config: ConfigPath = None, preset: Preset = None) -> None:
-    """Generate a synthetic reference, two candidates and an offline diff."""
+    """生成合成参考卷、两份机器考卷和离线对比报告。"""
     from .engine.baseline import synthetic_reference
     from .red_probe.runner import run_probe
 

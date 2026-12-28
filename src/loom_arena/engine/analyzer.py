@@ -1,4 +1,4 @@
-"""Pure run comparison, independent of strategy names and source labels."""
+"""公平阅卷。角色只用来检查参考卷，策略名、备注和来源不会传给评分函数。"""
 
 import numpy as np
 
@@ -39,6 +39,7 @@ def analyze(store: SessionStore, baseline_id: str, candidate_id: str, cfg: Analy
         "l3_matrix": c3.result,
         "ensemble_ml": ml,
     }
+    # 缺考不等于零风险。只给有分且权重大于零的项目分配权重。
     available = {
         key: w
         for key, w in cfg.layer_weights.model_dump().items()

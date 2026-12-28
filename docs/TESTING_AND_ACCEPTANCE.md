@@ -1,32 +1,8 @@
-# 自动化测试策略与验收标准 (TESTING_AND_ACCEPTANCE)
+# 如何验收这座考场
 
-## 1. 自动化测试矩阵
+在仓库根目录激活安装了 `.[dev]` 的环境。自动化套件只使用临时库、本机模拟接口与合成数据，不需要外部硬件、浏览器或正在运行的网关。
 
-所有测试必须能在完全离线、无浏览器、无外部硬件、无运行中 `loom-gateway` 的环境下独立跑通：
-
-| 测试文件 | 核心验证目标 |
-| :--- | :--- |
-| `tests/test_config_and_storage.py` | 零参数配置自动寻路、presets/probes 加载、SQLite WAL 建表与大批量 `TouchStroke`/`UiEvent` 读写完整性 |
-| `tests/test_stroke_and_virtual_bridge.py` | 触控点流组装为 tap/swipe/key_tap、粘手/断触兜底、`VirtualSceneModel` 划卡/按键命中映射、本地 mock WS 验证 `VirtualStageBridge` 消费 `ts_ms` |
-| `tests/test_server_and_cloth_api.py` | `:8790` FastAPI 全接口（runs/sessions/clock ping/ingest batch/WS inject）；校验 `/cloth/swipe`、`/cloth/chat`、`/sdk/arena-bridge.js` 返回 200 且**不含外部 http/https CDN 引用**、事件解耦只用 `cloth:event` |
-| `tests/test_layer1_micro.py` | 数学验证：无噪声解析贝塞尔 vs 加 8Hz 生理微颤轨迹在 LDLJ 与 Welch PSD 上的显著差异；硬截断点击集触发高 Boundary Cliff；满足 Fitts 定律 vs 均匀随机按键间隔的相关性差异；极小样本/零方差不产 `NaN` |
-| `tests/test_layer2_session.py` | 数学验证：固定周期轮询触发 Ljung-Box $p < 0.05$ 与低 Burstiness；内容长度相关 vs 盲刷停留的 Spearman 差异；交替决策触发 Runs Test 异常；Markov JSD 与弹窗超快反应检测 |
-| `tests/test_layer3_matrix.py` | 数学验证：4~8 机单龙门零重叠时间轴触发 $R_{	ext{overlap}}=0$ 且 Monte Carlo $p < 0.02$；独立多机时间轴不误报；按物理距离构造的切换耗时精准检出正相关 $ho_{	ext{travel}} > 0.5$；顺次轮询检出低调度熵；单槽位优雅返回 `not_applicable` |
-| `tests/test_scorer_and_adversarial_proof.py` | **蓝军自证测试**：合成拟人基线 vs 合成拟人验证集 → `PASS`（总分 $\le 35$）；合成拟人基线 vs 合成机械单龙门 → `HIGH_RISK`（总分 $\ge 70$），且自动生成指向 `loom-gateway` 与 `weaver` 的调参建议 |
-| `tests/test_red_probe_and_e2e.py` | 本地 mock gateway 验证 `GatewayClient` 发动作、遵循物理速度保护；`sim_local` 运行 `naive_round_robin` 与 `burst_randomized`，验证后者总风险分显著低于前者 |
-| `tests/test_report_and_diff.py` | 生成 `arena_report.json`、`arena_report.html` 与 `arena_diff.html`：校验含 ≥ 5 张内嵌 `<svg`、含严格离线 CSP、零 `http://`/`https://` 外部资源依赖、包含基线来源提示与调参建议，且 `diff` 正确标记 `IMPROVED`/`REGRESSED` |
-
-新增离线回归覆盖以下场景。
-
-- `test_micro_hardening.py` 检查五折标定、原始轨迹与特征向量的模式坍缩、原生恒圆接触、截断离群点、抖动和双指击键。
-- `test_session_hardening.py` 检查高速偏好刷卡、纯语义决策、动态滞后与状态转移。
-- `test_matrix_hardening.py` 对比排他轮班、稀疏独立流与同步群控，验证行程下界和短样本熵。
-- `test_ingest_hardening.py` 验证屏宽归一、WebSocket 断连和异构小屏网关时长。
-- `test_capture.py` 通过本地 WebSocket 检查只读录制、自动报告、取消保存和断流处理。
-
-## 2. 最终验收门禁（全部退出码必须为 0）
-
-```bash
+```powershell
 ruff check src tests
 mypy src
 pytest -v --cov=loom_arena --cov-report=term-missing
@@ -36,11 +12,30 @@ loom-arena validate-config --preset cloth_web
 loom-arena demo-offline
 ```
 
-核心算法目录（`src/loom_arena/engine/`、`src/loom_arena/storage.py`、`src/loom_arena/ingest/`）行覆盖率要求 **≥ 85%**。
+全部命令都应返回 0。`engine/`、`storage.py` 和 `ingest/` 核心代码行覆盖率至少 85%。演示命令会在当前库追加三份明确标注来源的记录，在 `artifacts/<时间>_demo/` 写入两组 HTML、JSON 以及 `arena_diff.html`。
 
-## 3. `loom-arena demo-offline` 实测产物核验
+## 评分不能放宽
 
-执行 `loom-arena demo-offline` 后，确认在 `artifacts/` 下自动生成：
-1. `naive_round_robin` 报告：`arena_report.json` + `arena_report.html`（Verdict 必须为 `HIGH_RISK`）。
-2. `burst_randomized` 报告：`arena_report.json` + `arena_report.html`（风险分明显低于前者，尤其是 L2/L3）。
-3. 对比报告：`arena_diff.html`（清晰列出各项风险分改善量）。
+- `test_scorer_and_adversarial_proof.py` 用未参与训练的另一批合成参考动作做独立自测，要求 `PASS` 且总分不超过 35。机械滑动、固定点击、八机轮换的对照组必须 `HIGH_RISK` 且总分至少 70，每层都要查出问题。各项贡献之和必须等于总分。
+- `test_console.py` 只改名字、策略和来源标签，再次比较，分项和结论不能改变。合成参考卷不能设为默认真人卷，机器考卷不能占用参考位置。
+- `test_layer1_micro.py`、`test_micro_hardening.py` 核对滑动顿挫、8 Hz 微颤、边界堆积、双指交叠、击键距离、原生接触面积、采样抖动、五折标定和方差坍缩。
+- `test_layer2_session.py`、`test_session_hardening.py` 核对固定节拍、交替选择、阅读时间、状态转移、弹窗反应和只有页面事件时的处理。
+- `test_layer3_matrix.py`、`test_matrix_hardening.py` 区分排他轮班、同步、稀疏独立操作和不同时间的多次录制。核对重叠、随机平移、距离耗时、近远组和换机顺序。
+- `test_red_probe_and_e2e.py` 要求默认示例分段轮换的总风险比顺序轮换降低超过 15 分，节奏与多机项分别降低超过 10 分。报告中必须标明 `synthetic_reference`。
+
+## 兼容性与网页
+
+- `test_config_and_storage.py`、`test_console.py` 验证工作区覆盖、旧四表库升级、改名和默认项重启持久化、删除保护、JSONL 回放、来源限制。
+- `test_server_and_cloth_api.py`、`test_ingest_hardening.py`、`test_stroke_and_virtual_bridge.py` 和 `test_capture.py` 验证手机页面、中立事件、时钟、断线、跨批触控、干扰注入、舞台消息、旁路只读和提前停止。
+- `test_console.py` 还核对局域网二维码、离线提示、网关拒绝实体驱动、任务互斥、分槽动作、九节公式课、网页报告和前后对比。`test_report_and_diff.py` 核对离线安全策略、五张 SVG、无外链、分差方向和极端值处理。
+
+## 真实浏览器另跑一次
+
+已有本地 Chrome 时，安装可选的测试依赖，然后运行脚本。服务本身不需要这些依赖。
+
+```powershell
+python -m pip install -e ".[browser]"
+python scripts/check_console.py
+```
+
+脚本用随机本机端口和内存库，阻止外网请求。它在第二个窄屏窗口进入手机场景，核对电脑显示在线和动作数，结束后改名并设默认。接着跑模拟、复制、下载、对比、展开公式、改名、删除和窄屏检查。截图在 `output/playwright/`。要检查实机扫码，另在可信局域网启动 `serve`，用手机确认同一份卷、网卡地址和实际端口。

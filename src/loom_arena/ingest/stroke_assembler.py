@@ -5,7 +5,7 @@ from ..models import TouchPoint, TouchStroke
 
 
 class StrokeAssembler:
-    """Keep pointers isolated across sessions. Never synthesize a missing release."""
+    """同一根手指的按下和抬起必须来自同一会话。断触直接丢弃，不补造抬手。"""
 
     def __init__(self, timeout_ms: float = 5000):
         self.pending: dict[tuple[str, int], list[TouchPoint]] = {}
@@ -42,7 +42,7 @@ class StrokeAssembler:
                 return None
             self.pending.pop(key)
             first = seq[0]
-            # Web sessions use CSS pixels, stage sessions use device pixels.
+            # 网页用 CSS 像素，舞台用设备像素，位移门槛随屏宽变化。
             threshold = max(12.0, 0.022 * screen_w)
             tap = (
                 hypot(first.x_px - p.x_px, first.y_px - p.y_px) < threshold

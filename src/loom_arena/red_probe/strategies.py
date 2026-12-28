@@ -1,4 +1,4 @@
-"""Seeded, screen-free workload plans shared by both lab transports."""
+"""离线模拟与虚拟网关共用动作计划，固定种子方便复测。"""
 
 from collections.abc import Iterator
 from dataclasses import dataclass

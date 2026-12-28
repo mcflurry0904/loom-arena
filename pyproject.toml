@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "loom-arena"
 version = "0.1.0"
-description = "Adversarial anti-bot detection range and behavioral biometrics evaluator for Loom/Weaver"
+description = "Loom 的公平考场，用同一套规则比较真人和机器的操作记录"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.111,<1.0",
@@ -14,6 +14,7 @@ dependencies = [
     "websockets>=12.0,<15.0",
     "pydantic>=2.7,<3.0",
     "pyyaml>=6.0,<7.0",
+    "segno>=1.6,<2",
     "typer>=0.12,<1.0",
     "numpy>=1.26,<3.0",
     "scipy>=1.13,<2.0",
@@ -21,6 +22,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+browser = ["playwright>=1.50,<2"]
 dev = [
     "pytest>=8.2",
     "pytest-asyncio>=0.23",

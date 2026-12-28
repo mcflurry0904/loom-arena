@@ -1,46 +1,26 @@
-# 报告契约与白底工程风可视化规范 (REPORT_DESIGN)
+# 体检单怎么读、怎么导出
 
-## 1. 产物目录结构
+先看参考来源和这次录了多少动作。合成参考卷有醒目的提示，只用于检验评分流程。旁路录制的页面含义来自场景映射，读刷屏节奏前要确认槽位对应的场景。
 
-每次 `loom-arena analyze` 在 `artifacts/<timestamp>_<candidate_name>/` 下生成：
-- `arena_report.json`：完整结构化报告（含版本元数据、基线来源声明、L1/L2/L3/ML 全量指标、KS/Wasserstein 明细、特征归因排行、调参建议与绘图所需精简抽样数据）。
-- `arena_report.html`：单文件自包含离线报告。
+## 一页报告
 
-每次 `loom-arena diff <old_json> <new_json>` 在终端输出高亮对比表，支持 `--html <path>` 输出单文件离线对比报告 `arena_diff.html`。
+- 顶部给出风险分、结论和影响最大的项目。越高表示本次测到的偏差越明显。没有有效项目时不出总分。总分按配置判定，分项提示色固定以 35 和 65 分分段。
+- 第一张图显示手部、节奏、多机、模型的风险和实际权重。接着列出最多五条优先建议，按对总分的贡献排序。展开能看到证据和参数。
+- 手部有两张图。黄色频带表示每秒 6–15 次的侧向摆动，速度带表示平均曲线附近的变化范围。另一张画出相对按钮中心的点击位置和距离。先确认两卷选的是同一个按钮。
+- 刷屏图给出操作间隔、前五拍的自相关和内容复杂度与停留时间的关系。极端点可能在绘图时截断，会显示数量，评分仍使用原始数值。
+- 多机图左边只画前一分钟、最多八台的触控时段，右边看距离与切换耗时。没有机位坐标时无法回答距离问题。
+- 综合模型看八项特征放在一起是否自然。展开「原理」看数学公式、符号、例子和可用的实测值。「专业明细」保留原始指标和贡献，存档编号单独折叠。
 
-## 2. 离线白底工程风视觉红线（与 `loom-eval` / `virtual-loom-3d` 同源）
+## 同一份结果的两种用法
 
-- **色板**：
-  - 页面背景 `#FFFFFF`
-  - 卡片背景 `#F7F8FA`
-  - 细边框 `#E5E7EB`
-  - 主文字 `#111827`，次文字 `#4B5563`，辅助字 `#6B7280`
-  - 语义状态色：`PASS` `#15803D`（浅底 `#DCFCE7`）、`WARN` `#B45309`（浅底 `#FEF3C7`）、`HIGH_RISK` `#B91C1C`（浅底 `#FEE2E2`）
-  - 数据对比色：Human Baseline `#2563EB`（蓝），Loom Candidate `#DC2626`（红）或 `#EA580C`（橙）
-- **排版**：系统无衬线字体 + 所有数值列强制 `font-variant-numeric: tabular-nums` 等宽对齐。
-- **严禁事项**：严禁深色模式、黑底、霓虹荧光色、发光特效、毛玻璃，严禁任何 `http://` / `https://` 外部资源引用。
-- **严格离线 CSP**：`<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">`。
+控制台把报告快照留在 SQLite，可复制诊断摘要或下载单文件。命令行 `analyze` 默认在 `artifacts/<时间>_<卷名>/` 写 `arena_report.html` 和 `arena_report.json`，可用 `--output` 指定位置。`demo-offline` 在时间戳加 `_demo` 的目录中生成两个策略子目录和 `arena_diff.html`。
 
-## 3. `arena_report.html` 页面模块与 5 张必选内嵌矢量 SVG
+JSON 沿用 `ArenaReport`。`baseline`、`candidate` 和 `baseline_source` 记录卷子与来源。`counts` 是样本数，`layers` 含状态、实测值、风险和分数，`weights` 是实际权重，`drift` 是可比较特征的分布差异，`attribution` 是对总分的贡献，`hints` 是建议，`charts` 存绘图样本。`total_score` 可以为空，`verdict` 记录当时判定。
 
-1. **顶部结论栏**：大号 Verdict 徽章（`PASS` / `WARN` / `HIGH_RISK`）、综合风险分（`XX.X / 100`）、基线来源标识（若为 `synthetic_reference` 显示醒目黄色提示条提醒用户录制真实手机基线）、测试元信息（时间、策略名、会话数、槽位数、总动作数）。
-2. **四维风险总览（SVG 1）**：L1 微观、L2 会话、L3 矩阵、Ensemble ML 四项分数水平仪表条 + 权重说明。
-3. **Top 红军调参建议卡片**：按风险贡献降序展示 Top 5 可执行建议（目标仓库、涉及参数、实测证据、调优动作）。
-4. **L1 微观生物特征面板**：
-   - **SVG 2（频谱与运动学对比图）**：6~15 Hz 微颤 PSD 曲线对比（Baseline 蓝线 vs Candidate 红线）+ 归一化速度剖面均值包络对比。
-   - **SVG 3（落点分布与边界悬崖图）**：目标按钮 2D 落点散点对比 + 径向距离直方图（直观展示硬截断断崖）。
-   - L1 指标明细表（Baseline 中位数、Candidate 中位数、KS $D$ / $p$、标准化 Wasserstein、单项风险分）。
-5. **L2 会话时序面板**：
-   - **SVG 4（时序与内容自适应图）**：IAI 分布对比 / Lag 1~5 自相关柱状图 + 内容复杂度 vs 停留时长散点图。
-   - L2 指标明细表（Burstiness、Ljung-Box $p$、内容 Spearman $ho$、Runs Test、Markov JSD、弹窗响应时间）。
-6. **L3 跨账号单龙门矩阵面板**（多槽位时展示；单槽位显示 `N/A` 说明卡片）：
-   - **SVG 5（8 机时间轴泳道图 + 距离-切换耗时散点）**：直观展示各槽位触控时间块（单龙门互斥“接力棒波形”一目了然），旁配跨槽切换耗时 $\Delta t$ vs 槽位物理距离 $d$ 散点图。
-   - L3 指标明细表（并发重叠率、置换检验期望重叠与 $p$-value、最小切换地板、距离相关系数、槽位调度熵、平均单槽连击长度）。
-7. **多维异常模型面板（Ensemble ML）**：IsolationForest、LOF、Shrinkage Mahalanobis 离群率与风险贡献明细。
+## 比较前后两次
 
-## 4. `loom-arena diff` 对比规范
+网页选择两份机器卷后使用同一参考卷重算。命令行 `diff old.json new.json --html arena_diff.html` 比较两个现成快照。使用不同参考卷时会提示。差值按未舍入的后一次减前一次计算。下降至少 3 分标为 `IMPROVED`，上升至少 3 分标为 `REGRESSED`，其余为 `UNCHANGED`，缺项为 `N/A`。
 
-对比两份 `arena_report.json`（例如 `naive_round_robin` vs `burst_randomized`，或调参前后）：
-- 输出综合风险分变化 $\Delta S_{	ext{total}}$、四层分项变化 $\Delta S_{	ext{L1}}, \Delta S_{	ext{L2}}, \Delta S_{	ext{L3}}, \Delta S_{	ext{ML}}$ 及关键原始指标变化。
-- 自动标注 `IMPROVED`（风险下降 $\ge 3$ 分）、`REGRESSED`（风险上升 $\ge 3$ 分）、`UNCHANGED`。
-- 可选 `--html` 生成同风格白底单文件 `arena_diff.html`。
+## 离线约束
+
+单文件用白底 #FFFFFF、次级区 #F7F8FA、细边框 #E5E7EB、主字 #111827 和工程蓝 #2563EB。数字等宽，图表同图同尺度。五张内嵌 SVG、MathML 与原生折叠面板无需脚本。安全策略只允许内联样式和内嵌图片，不请求外部字体、CDN 或网络服务。所有输入文字都要转义。

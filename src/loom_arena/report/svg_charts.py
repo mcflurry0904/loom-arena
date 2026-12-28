@@ -1,4 +1,4 @@
-"""Inline SVG primitives. Both series in a panel always share a scale."""
+"""用内嵌矢量图画体检单，同一幅图里的两组数据必须共用刻度。"""
 
 from html import escape
 from math import hypot
@@ -13,10 +13,10 @@ RED = "#DC2626"
 GRID = "#E5E7EB"
 INK = "#111827"
 LABELS = {
-    "l1_micro": "L1  微观动作",
-    "l2_session": "L2  会话节奏",
-    "l3_matrix": "L3  跨槽矩阵",
-    "ensemble_ml": "ML  集成异常",
+    "l1_micro": "手部动作",
+    "l2_session": "刷屏节奏",
+    "l3_matrix": "多机配合",
+    "ensemble_ml": "综合模型",
 }
 Series = dict[str, Any]
 
@@ -44,7 +44,9 @@ def gauges(report: ArenaReport, old: ArenaReport | None = None) -> str:
         body += rect(210, y, 620, 12, GRID)
         score = report.layers[key].score
         if score is not None:
-            body += rect(210, y, 6.2 * score, 12, RED)
+            # 对比图颜色代表前后两次。单卷图才用颜色区分风险高低。
+            color = RED if old or score > 65 else "#B45309" if score > 35 else "#15803D"
+            body += rect(210, y, 6.2 * score, 12, color)
         if old:
             previous = old.layers[key].score
             if previous is not None:
@@ -171,12 +173,12 @@ def plot(x: float, w: float, title: str, rows: list[Series], key: str) -> str:
 
 
 def lanes(rows: list[Series]) -> str:
-    body = text(18, 22, "触控时间轴 · 秒", color=INK, size=15)
+    body = text(18, 22, "前一分钟的触控 · 秒", color=INK, size=15)
     names = sorted(set().union(*(row.get("lanes", {}) for row in rows)))[:8]
     if not names:
         return body + text(220, 146, "N/A", "middle")
     end = max(b for row in rows for seq in row.get("lanes", {}).values() for a, b in seq)
-    # The first minute is long enough to show the switching pattern without losing short taps.
+    # 只画第一分钟，避免把短点击挤成看不清的细线。评分仍用全程。
     end = max(1, min(60000, end))
     for i, slot in enumerate(names):
         y = 52 + 23 * i
@@ -205,22 +207,22 @@ def charts(report: ArenaReport, old: ArenaReport | None = None) -> list[str]:
         gauges(report, old),
         svg(
             "微颤频谱与速度",
-            plot(66, 365, "残差功率谱 · Hz   /   6–15 Hz 标黄", rows, "psd")
-            + plot(553, 370, "速度 / 峰值 · 均值 ± 1 个标准差", rows, "velocity"),
+            plot(66, 365, "侧向摆动能量 · Hz   /   6–15 Hz 标黄", rows, "psd")
+            + plot(553, 370, "滑动进度 × 相对速度 · 阴影表示波动", rows, "velocity"),
         ),
         svg(
             "点击落点",
             plot(101, 206, "中心偏移 · px", rows, "points")
-            + plot(453, 470, "径向距离分布 · px / 占比", rows, "radial"),
+            + plot(453, 470, "离按钮中心多远 · px / 占比", rows, "radial"),
         ),
         svg(
             "会话节奏",
             plot(52, 242, "操作间隔 · 秒 / 占比", rows, "iai")
-            + plot(361, 190, "自相关 · 滞后阶数", rows, "acf")
+            + plot(361, 190, "错开几拍后还像不像", rows, "acf")
             + plot(627, 300, "卡片复杂度 × 停留秒数", rows, "content"),
         ),
         svg(
-            "物理矩阵",
+            "多机时间轴与换机耗时",
             lanes(rows)
             + plot(553, 370, "槽间距离 mm × 切换耗时 ms · 检验窗 ≤ 3000", rows, "travel"),
         ),

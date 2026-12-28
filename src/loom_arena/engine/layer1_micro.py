@@ -26,6 +26,7 @@ def boundary(points: list[tuple[float, float, float]]) -> dict[str, Any]:
     x, y, edge = np.array(points).T
     radii = np.hypot(x, y)
     q50, q80, q95 = np.quantile(radii, [0.5, 0.8, 0.95])
+    # 离按钮最远的点突然堆成一圈时，先查网关是否把落点夹在同一条边上。
     cliff = float((q95 - q80) / (q80 - q50 + EPS))
     at_cutoff = (np.abs(radii - q95) <= 2) & (cliff < 0.35)
     eig = np.maximum(0, np.linalg.eigvalsh(np.cov([x, y])))
@@ -75,6 +76,7 @@ def keystrokes(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "rollover_rate": rollovers / total_flights if total_flights else 0.0,
         "long_pause_rate": long_pauses / total_flights if total_flights else 0.0,
     }
+    # 费茨定律只检验难度和用时的排名。双指交叠和长停顿另算，不混入跨键时间。
     corr = spearman(pairs)
     result["fitts_corr"] = corr[0] if corr else None
     result["fitts_status"] = "ok" if corr else "insufficient_data"
@@ -121,8 +123,7 @@ def micro(sample: Sample, cfg: Analysis) -> Features:
                     values[key].append(val)
             continue
         values["tap_dwell_ms"].append(t.duration_ms)
-        # The whole card covers both photo navigation and the detail drawer.
-        # Only targets with a single intended centre have a meaningful radius.
+        # 整张卡片可以切图，也可以展开资料。只对中心明确的按钮统计落点半径。
         if t.target_id and t.target_id not in {"card", "input"} and t.target_bbox_px:
             a, b, c, d = t.target_bbox_px
             x, y = t.points[0][:2]

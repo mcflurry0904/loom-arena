@@ -1,7 +1,9 @@
-"""Cloth hosting and telemetry endpoints. No analysis runs on the request path."""
+"""托管考场和手机录制页。上报时只保存动作，评分交给后台。"""
 
 import asyncio
+import logging
 import sqlite3
+import webbrowser
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -15,19 +17,37 @@ from pydantic import ValidationError
 
 from . import __version__
 from .config import ArenaConfig, Config, Popup, load_config
+from .console import install
 from .ingest.stroke_assembler import StrokeAssembler
 from .models import Batch, Run, Session, now_ms, uid
 from .storage import SessionStore
 
 WEB = Path(__file__).parent / "cloth_web"
 WS_CLOSED = (WebSocketDisconnect, RuntimeError, OSError)
+logger = logging.getLogger(__name__)
+
+
+def open_console(url: str) -> bool:
+    try:
+        if webbrowser.open(url):
+            return True
+    except (webbrowser.Error, OSError):
+        pass
+    logger.warning("浏览器未能自动打开。请在本机浏览器访问 %s", url)
+    return False
 
 
 class Injection(Config):
     kind: Popup
 
 
-def create_app(config: ArenaConfig | None = None, store: SessionStore | None = None) -> FastAPI:
+def create_app(
+    config: ArenaConfig | None = None,
+    store: SessionStore | None = None,
+    *,
+    config_path: Path | None = None,
+    open_browser: bool = False,
+) -> FastAPI:
     cfg = config or load_config()
     db = store or SessionStore(cfg.arena.db_path)
     asm = StrokeAssembler()
@@ -35,13 +55,37 @@ def create_app(config: ArenaConfig | None = None, store: SessionStore | None = N
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        # 等服务可以接收连接再打开页面，端口冲突或启动失败时不打开其他服务。
+        async def show_console() -> None:
+            import httpx
+
+            url = f"http://127.0.0.1:{cfg.arena.port}/"
+            async with httpx.AsyncClient(trust_env=False, timeout=1) as client:
+                for _ in range(30):
+                    await asyncio.sleep(0.1)
+                    try:
+                        response = await client.get(url)
+                        if response.is_success and "/console/arena.js" in response.text:
+                            await asyncio.to_thread(open_console, url)
+                            return
+                    except httpx.HTTPError:
+                        continue
+                logger.warning("未能确认考场页面已就绪，请检查端口或手动打开 %s", url)
+
+        browser_task = asyncio.create_task(show_console()) if open_browser else None
         try:
             yield
         finally:
+            if browser_task:
+                browser_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await browser_task
+            await desk.close()
             if store is None:
                 db.close()
 
     app = FastAPI(lifespan=lifespan)
+    desk = install(app, cfg, db, online, config_path)
     app.state.store = db
     app.add_middleware(
         CORSMiddleware,
@@ -116,7 +160,7 @@ def create_app(config: ArenaConfig | None = None, store: SessionStore | None = N
                 if session.ended_at_ms is not None:
                     raise ValueError("Session ended")
                 widths[sid] = session.screen_w
-            # Commit the pointer state only when the matching SQLite transaction succeeds.
+            # 先试拼触控，等数据库整批写入成功才更新手指状态，失败重试不会丢掉按下点。
             trial = StrokeAssembler()
             trial.pending = asm.pending.copy()
             for key in {(p.session_id, p.pointer_id) for p in batch.touch_points}:
@@ -191,7 +235,9 @@ def create_app(config: ArenaConfig | None = None, store: SessionStore | None = N
     def cloth(request: Request) -> Response:
         if cfg.cloth.external_origin:
             query = f"?{request.url.query}" if request.url.query else ""
-            return RedirectResponse(cfg.cloth.external_origin.rstrip("/") + request.url.path + query)
+            return RedirectResponse(
+                cfg.cloth.external_origin.rstrip("/") + request.url.path + query
+            )
         page = request.url.path.rstrip("/").split("/")[-1]
         return FileResponse(WEB / ("index.html" if page == "cloth" else page + ".html"))
 

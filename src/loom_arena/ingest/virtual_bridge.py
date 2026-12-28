@@ -1,4 +1,4 @@
-"""Read-only subscriptions to virtual-loom-3d. No inferred wall clock timestamps."""
+"""只读订阅舞台。使用舞台实测时间戳，不用本机收到消息的时间补齐。"""
 
 import asyncio
 import json
@@ -60,7 +60,7 @@ class VirtualStageBridge:
         self.scenes = {s.slot_id: VirtualSceneModel(s) for s in sessions}
         self.assembler = StrokeAssembler()
         self.stroke_count = 0
-        # Only the active probe waits on individual acknowledgements.
+        # 主动探针每个动作都要等触控回执，旁路录制不发动作也不用等。
         self.received = {key: asyncio.Queue[str]() for key in self.scenes} if track_receipts else {}
 
     def consume(self, raw: str | bytes, slot_id: str | None = None) -> None:
