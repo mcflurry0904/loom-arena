@@ -25,6 +25,7 @@ export interface Settings {
 export interface Environment {
   stage: string[]
   gateway: 'offline' | 'busy' | 'ready' | 'nonvirtual'
+  hardware_ready?: boolean
 }
 export type PhysicalMode = 'offline_replay' | 'human_mirror' | 'virtual_stage' | 'puppet_phone'
 export type CaptureMode = 'capture' | 'sim_local' | 'gateway'
@@ -133,6 +134,7 @@ export interface Job {
   run_id?: string
   error?: string
   execution?: PhysicalMode
+  exam?: string
   current?: Prompt
   events?: (Prompt | Feedback)[]
 }

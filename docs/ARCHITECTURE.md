@@ -28,7 +28,7 @@
 | 用户入口 | 源码 | 职责 |
 | --- | --- | --- |
 | `/` | `index.html`、`src/main.tsx`、`src/navigation.ts` | React 根组件、Ant Design v5 浅色主题、TanStack Query 缓存和哈希路由 |
-| 考试工作台 | `src/workbench/` | 选卷、体能与仿人模式切换、考卷预览与执行设置 |
+| 考试工作台 | `src/workbench/` | `Guided.tsx` 按目的引导，`Recording.tsx` 负责自然录制，`Pair.tsx` 只叠画后端已核对的同题轨迹。引导与自由选卷共用 `Workbench.tsx` 的执行组件与 `readiness.ts` 设备检查 |
 | 连接手机、真人录制与考试进度 | `src/session/` | 抽屉内显示二维码、切换手机模式，展示各槽位的进度和已保存动作 |
 | 考卷档案 | `src/archive/` | 查找历史记录、管理参考卷、选择比较对象 |
 | 报告与公式实验室 | `src/insights/` | 报告明细、测量图表、指标解释与公式实验。离线报告继续使用 Python 生成的 HTML |
@@ -98,6 +98,7 @@
 | `POST /physical` | 传 `exam`、`mode` 和 `slot_id`，返回 202 与任务编号。`GET /jobs` 查看 `running/grading/done/failed` |
 | `POST /self-audit` | 运行本机自检，返回混淆矩阵、逐项证据和留出来源 |
 | `GET /exam-results`、`GET /exam-results/{rid}.json` | 体能、人手同卷及考官自检摘要与完整快照 |
+| `DELETE /exam-results/{rid}` | 本机删除指定快照。考试或自检进行中返回 409，记录不存在返回 404。不会删除独立导出文件或改写其他卷 |
 | `GET /exam-results/{rid}.html` | 打开报告，体能卷可传 `previous` 做前后对比或 `human` 生成同卷对照，支持 `download=true` |
 | `GET /joint_scorecard.html` | 最近机器体能、行为和自检的综合总单，支持 `download=true` |
 | `GET /activity?run_id=…` | 在线数、是否结束及每台设备的已保存动作数 |
@@ -108,3 +109,9 @@
 | `GET /lessons` | 带原生 MathML 与 SVG 的 14 节公式课 |
 
 服务按单进程运行。任务状态和在线连接在进程内，刷新网页能继续查看，重启服务不会恢复进行中的任务。一次接收一个网页任务，重复请求返回 409。耗时的模拟和评分在工作线程执行，结束后可从库中再次打开结果。
+
+## 工作台状态和错误恢复
+
+`#guide` 保留任务、题组、卷号和当前步骤。打开抽屉时通过 `back` 保留工作台地址，只接受本地工作台视图。切换到自由选卷可再切回原步骤。发考、设默认和删除只由明确的用户操作触发。顶层和抽屉的错误边界提供重新显示和返回入口。旧报告没有屏幕尺寸、判定或样本详情时说明缺项。
+
+空闲时任务和手机每 30 秒轮询，档案、标准卷与环境每 60 秒更新。连接页和录制页约 1.2 秒核对进度，设备检查每 5 秒刷新，发考后约半秒追踪任务。环境保留原 `gateway` 字段，实体驱动额外返回 `hardware_ready`，核对机架、空闲、抬笔、无在途动作及非只读。实际发考仍执行完整网关预检。旁路按发现的设备订阅，主动探针才要求配置的槽位齐全。

@@ -227,6 +227,13 @@ class SessionStore:
                 )
             ]
 
+    def delete_exam(self, rid: str) -> None:
+        """Remove one archived snapshot, leaving exports and other snapshots intact."""
+        with self.lock, self.db:
+            changed = self.db.execute("DELETE FROM exam_results WHERE run_id=?", (rid,))
+            if not changed.rowcount:
+                raise KeyError(rid)
+
     def exam_result(self, rid: str) -> EvalReport | AuditReport:
         with self.lock:
             row = self.db.execute(

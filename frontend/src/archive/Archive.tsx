@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { App, Button, Dropdown, Input, Modal, Segmented, Table, Tooltip } from 'antd'
 import {
   EllipsisOutlined,
@@ -8,7 +9,8 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons'
 import { date, Loading } from '../common'
-import { client } from '../api/client'
+import { HelpTerm } from '../Guide'
+import { client, resultPath } from '../api/client'
 import { useAction, useArchive, useLibrary, useRefresh } from '../api/hooks'
 import { go, useRoute } from '../navigation'
 import { action, comparable, kinds, merge, pair, show, type Kind, type Row } from './records'
@@ -35,11 +37,21 @@ export default function Archive() {
       void message.success('已保存更改')
     },
   )
-  const remove = useAction(client.remove, () => {
-    void refresh()
-    select([])
-    void message.success('已删除考卷')
-  })
+  const cache = useQueryClient()
+  const remove = useAction(
+    async (r: Row) => {
+      if (r.entry) {
+        await client.removeExam(r.id)
+        cache.removeQueries({ queryKey: ['snapshot', resultPath(r.id, 'json')] })
+      } else await client.remove(r.id)
+      return r.id
+    },
+    (id) => {
+      void refresh()
+      select((ids) => ids.filter((key) => key !== id))
+      void message.success('已删除考卷')
+    },
+  )
   if (!library.data || !archive.data)
     return <Loading error={library.error || archive.error} retry={refresh} />
   const data = library.data
@@ -61,7 +73,7 @@ export default function Archive() {
     go('diff', { compare: mode, previous: a.id, candidate: b.id })
   }
   function menu(r: Row) {
-    const items = [{ key: 'rename', label: '修改备注名' }]
+    const items = r.run ? [{ key: 'rename', label: '修改备注名' }] : []
     if (r.kind === 'human' && r.run?.stroke_count && r.id !== data.default)
       items.push({ key: 'default', label: '设为默认标准卷' })
     if (r.kind === 'behavior') items.push({ key: 'analyze', label: '重新选择参考卷' })
@@ -70,8 +82,8 @@ export default function Archive() {
         menu={{
           items: [...items, { key: 'delete', label: '删除考卷', danger: true }],
           onClick: ({ key }) => {
-            if (key === 'rename') {
-              setName(r.run!.name)
+            if (key === 'rename' && r.run) {
+              setName(r.run.name)
               rename(r)
             }
             if (key === 'default') edit.mutate({ id: r.id, make_default: true })
@@ -79,10 +91,20 @@ export default function Archive() {
             if (key === 'delete')
               modal.confirm({
                 title: '删除「' + r.title + '」？',
-                content: '动作、页面事件和关联报告会永久删除。已导出的文件保留。',
+                content: (
+                  <>
+                    <p>
+                      {kinds[r.kind]} · {date(r.date)} · {r.id.slice(-8)}
+                    </p>
+                    {r.entry
+                      ? '这份归档记录会永久删除。其他报告中已保存的对照数据和已导出的文件保留。'
+                      : '动作、页面事件和关联报告会永久删除。已导出的文件保留。'}
+                  </>
+                ),
                 okText: '确认删除',
+                cancelText: '取消',
                 okButtonProps: { danger: true },
-                onOk: () => remove.mutateAsync(r.id),
+                onOk: () => remove.mutate(r),
               })
           },
         }}
@@ -91,6 +113,7 @@ export default function Archive() {
         <Button
           size="small"
           type="text"
+          disabled={remove.isPending}
           aria-label={'管理 ' + r.title}
           icon={<EllipsisOutlined />}
         />
@@ -102,7 +125,10 @@ export default function Archive() {
       <div className="heading">
         <div>
           <h1>考卷档案</h1>
-          <p>勾选两份机器卷查看前后变化，也可以把人手和机器的同卷记录放在一起。</p>
+          <p>
+            勾选两份机器卷查看前后变化，或选同题的人手卷与机器卷逐题对照。溯源等级{' '}
+            <HelpTerm term="source" />
+          </p>
         </div>
         <div className="tools">
           <Button icon={<ReloadOutlined />} onClick={() => void refresh()} aria-label="刷新档案" />
@@ -139,7 +165,9 @@ export default function Archive() {
               {picks.length === 1
                 ? picks[0].kind === 'behavior'
                   ? '再选一份机器行为卷'
-                  : '再选一次相同考卷的记录'
+                  : picks[0].kind === 'human_mirror'
+                    ? '再选一份同题的机器体能卷'
+                    : '再选一次相同考卷的记录'
                 : '可在对比前核对顺序'}
             </small>
           </div>
@@ -151,9 +179,7 @@ export default function Archive() {
               onClick={compare}
               icon={<SwapOutlined />}
             >
-              {picks.length > 1 && pair(picks[0], picks[1]) === 'mirror'
-                ? '机手同卷对照'
-                : '前后对比'}
+              {picks.some((r) => r.kind === 'human_mirror') ? '机手同卷对照' : '前后对比'}
             </Button>
           </div>
         </div>
@@ -214,7 +240,7 @@ export default function Archive() {
                 <Button type="link" size="small" onClick={() => show(r, 'library')}>
                   {action(r)}
                 </Button>
-                {r.run && menu(r)}
+                {menu(r)}
               </div>
             ),
           },

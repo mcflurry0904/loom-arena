@@ -13,7 +13,8 @@ import { client, params } from '../api/client'
 import { copyText, prefix } from '../api/http'
 import type { Phone, Remote } from '../api/types'
 import { date, human, Loading, option, total } from '../common'
-import { go, useRoute } from '../navigation'
+import { go, readRoute, useRoute } from '../navigation'
+import { HelpTerm } from '../Guide'
 import { Slots } from './Slots'
 
 const counts = [
@@ -27,12 +28,10 @@ export default function PhoneDesk({ recording }: { recording: boolean }) {
   const { message } = App.useApp()
   const cfg = useSettings(),
     library = useLibrary(),
-    phones = usePhones(),
+    phones = usePhones(true),
     refresh = useRefresh()
-  const [addr, setAddr] = useState('')
   const [name, setName] = useState('')
   const id = args.get('id') || undefined
-  const selected = library.data?.runs.find((r) => r.run_id === id && human(r))
   const progress = useActivity(id, true)
   const activity = progress.data
   const create = useAction(
@@ -48,7 +47,8 @@ export default function PhoneDesk({ recording }: { recording: boolean }) {
     () => {
       void message.success('已设为默认真人标准卷')
       void refresh()
-      go(section, {}, true)
+      if (args.get('back')) location.replace('#' + readRoute(location.hash).desk)
+      else go(section, {}, true)
     },
   )
   const remote = useAction(
@@ -68,10 +68,6 @@ export default function PhoneDesk({ recording }: { recording: boolean }) {
     },
   )
   if (!cfg.data || !library.data) return <Loading error={cfg.error || library.error} />
-  const hosts = cfg.data.hosts.length ? cfg.data.hosts : ['127.0.0.1']
-  const host = addr || hosts[0]
-  const path = '/mobile' + params({ run_id: id })
-  const url = 'http://' + host + ':' + cfg.data.port + path
   const choices = library.data.runs.filter(human)
   return (
     <div className="phone-desk">
@@ -145,54 +141,12 @@ export default function PhoneDesk({ recording }: { recording: boolean }) {
           </small>
         </div>
       )}
-      <div className="join">
-        <img
-          id="qr"
-          width="164"
-          height="164"
-          alt="统一手机入口二维码"
-          src={prefix + 'qr' + params({ host, run_id: id })}
-        />
-        <div className="stack">
-          <h3>{selected ? '扫码继续录制' : '用手机扫描二维码'}</h3>
-          <Select
-            aria-label="连接地址"
-            value={host}
-            options={hosts.map((value) => ({ value }))}
-            onChange={setAddr}
-          />
-          <code>{url.split('?')[0]}</code>
-          <div className="tools">
-            <Button
-              size="small"
-              icon={<CopyOutlined />}
-              onClick={() =>
-                copyText(url).then(
-                  () => message.success('链接已复制'),
-                  () => message.error('请手动复制链接'),
-                )
-              }
-            >
-              复制链接
-            </Button>
-            <Button
-              size="small"
-              icon={<ExportOutlined />}
-              href={path}
-              target="_blank"
-              rel="noopener"
-            >
-              本机打开
-            </Button>
-          </div>
-        </div>
-      </div>
-      <small>
-        {cfg.data.local_only
-          ? '当前仅本机可用。局域网扫码请用 loom-arena serve --host 0.0.0.0 启动。'
-          : '手机和电脑接入同一可信局域网，选择对应网卡地址。多台手机请分别设置槽号。'}
-      </small>
+      <Join id={id} inDrawer />
       <h3>在线手机 · {phones.data?.length ?? 0}</h3>
+      <small>
+        活体靶纸用于跟着目标做题。切换页面不会启动机械臂。
+        <HelpTerm term="human_mirror" />
+      </small>
       {phones.error ? (
         <Alert type="error" message="未能获取手机状态" />
       ) : !phones.data?.length ? (
@@ -208,21 +162,14 @@ export default function PhoneDesk({ recording }: { recording: boolean }) {
             </div>
             <code>
               {p.width} × {p.height} RTT {p.rtt_ms.toFixed(1)} ms 同步 {p.rounds}/5
+              <HelpTerm term="latency" />
             </code>
             {p.step.step && (
               <p>
                 {p.step.exam} {p.step.step}/{p.step.total} {p.step.label}
               </p>
             )}
-            {p.mode === 'cloth' && (
-              <div className="counts">
-                {counts.map(([k, text, n]) => (
-                  <small key={k} className={(p.counts[k] ?? 0) >= n ? 'good' : ''}>
-                    {text} {p.counts[k] ?? 0}/{n}
-                  </small>
-                ))}
-              </div>
-            )}
+            {p.mode === 'cloth' && <Counts phone={p} />}
             <div className="tools">
               {(['puppet', 'swipe', 'chat', 'mobile'] as const).map((mode) => (
                 <Button
@@ -266,5 +213,80 @@ export default function PhoneDesk({ recording }: { recording: boolean }) {
         </Button>
       )}
     </div>
+  )
+}
+export function Counts({ phone: p }: { phone: Phone }) {
+  return (
+    <div className="counts">
+      {counts.map(([k, text, n]) => (
+        <small key={k} className={(p.counts[k] ?? 0) >= n ? 'good' : ''}>
+          {text} {p.counts[k] ?? 0}/{n}
+        </small>
+      ))}
+    </div>
+  )
+}
+
+export function Join({ id, inDrawer }: { id?: string; inDrawer?: boolean }) {
+  const [addr, setAddr] = useState('')
+  const { message } = App.useApp()
+  const cfg = useSettings()
+  if (!cfg.data) return <Loading error={cfg.error} />
+  const hosts = cfg.data.hosts.length ? cfg.data.hosts : ['127.0.0.1']
+  const host = addr || hosts[0]
+  const path = '/mobile' + params({ run_id: id })
+  const url = 'http://' + host + ':' + cfg.data.port + path
+
+  return (
+    <>
+      <div className="join">
+        <img
+          className="qr"
+          id={inDrawer ? 'qr' : undefined}
+          width="164"
+          height="164"
+          alt="统一手机入口二维码"
+          src={prefix + 'qr' + params({ host, run_id: id })}
+        />
+        <div className="stack">
+          <h3>{id ? '扫码继续录制' : '用手机扫描二维码'}</h3>
+          <Select
+            aria-label="连接地址"
+            value={host}
+            options={hosts.map((value) => ({ value }))}
+            onChange={setAddr}
+          />
+          <code>{url.split('?')[0]}</code>
+          <div className="tools">
+            <Button
+              size="small"
+              icon={<CopyOutlined />}
+              onClick={() =>
+                copyText(url).then(
+                  () => message.success('链接已复制'),
+                  () => message.error('请手动复制链接'),
+                )
+              }
+            >
+              复制链接
+            </Button>
+            <Button
+              size="small"
+              icon={<ExportOutlined />}
+              href={path}
+              target="_blank"
+              rel="noopener"
+            >
+              本机打开
+            </Button>
+          </div>
+        </div>
+      </div>
+      <small>
+        {cfg.data.local_only
+          ? '当前仅本机可用。局域网扫码请用 loom-arena serve --host 0.0.0.0 启动。'
+          : '手机和电脑接入同一可信局域网，选择对应网卡地址。多台手机请分别设置槽号。'}
+      </small>
+    </>
   )
 }

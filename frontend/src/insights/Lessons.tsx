@@ -2,7 +2,7 @@ import { Button, Slider } from 'antd'
 import { ExportOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useState, type PointerEvent } from 'react'
 import { experiments, clampStep, format, type Experiment } from './experiments'
-import { Formula, textbook } from './Formula'
+import { Textbook, textbook } from './Formula'
 import './insights.css'
 
 const blocks = [
@@ -24,10 +24,8 @@ const blocks = [
 
 export function Lab({ exp }: { exp: Experiment }) {
   const [value, setValue] = useState(exp.start)
-  const steps = (exp.max - exp.min) / exp.step
-  const data = Array.from({ length: Math.min(steps, 60) + 1 }, (_, i) =>
-    clampStep(exp, i / Math.min(steps, 60)),
-  )
+  const steps = Math.min(Math.round((exp.max - exp.min) / exp.step), 60)
+  const data = Array.from({ length: steps + 1 }, (_, i) => clampStep(exp, i / steps))
   const yValues = data.map(exp.predict)
   const low = Math.min(...yValues)
   const high = Math.max(...yValues)
@@ -171,7 +169,7 @@ export default function Lessons() {
             </div>
           </div>
           <Lab exp={experiments[chapter]} key={chapter} />
-          <Formula chapter={chapter} id="lessons-paper" />
+          <Textbook chapter={chapter} />
         </div>
       </div>
     </section>

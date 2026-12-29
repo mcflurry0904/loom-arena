@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { App } from 'antd'
-import Lessons from './Lessons'
+import Lessons, { Lab } from './Lessons'
+import { Formula, textbook } from './Formula'
+import { Trajectory } from './Charts'
 import Report from './Report'
 import { clampStep, experiments, format } from './experiments'
 import { auditBucket, BehaviorReview } from './Diagnostics'
@@ -120,9 +122,96 @@ describe('教材实验', () => {
     fireEvent.click(screen.getByText('下一课'))
     expect(screen.getByRole('heading', { name: '固定节拍' })).toBeTruthy()
   })
+  it('小数步长不会因浮点误差漏掉曲线的最右端', () => {
+    const exp = { ...experiments[1], max: 0.3, start: 0.1, step: 0.1 }
+    const { container } = render(<Lab exp={exp} />)
+    const data = container.querySelector('polyline')!.getAttribute('points')!.split(' ')
+    expect(data).toHaveLength(4)
+    expect(data.at(-1)).toMatch(/^374,/)
+  })
+  it('报告同时展开多节只读一次教材，各显示本节的 MathML 和 SVG', async () => {
+    const response = new Response(`<style>svg{display:block}</style><main>
+      <section id="lesson0"><h2>滑动</h2><math><mi>x</mi></math></section>
+      <section id="lesson1"><h2>微颤</h2><svg><path /></svg></section></main>`)
+    const get = vi.fn().mockResolvedValue(response)
+    vi.stubGlobal('fetch', get)
+    const client = new QueryClient()
+    const renderChapters = (chapters: number[]) => (
+      <QueryClientProvider client={client}>
+        {chapters.map((chapter) => (
+          <Formula key={chapter} chapter={chapter} />
+        ))}
+      </QueryClientProvider>
+    )
+    const { container, rerender } = render(renderChapters([0, 1]))
+    const excerpts = () =>
+      [...container.querySelectorAll('.ins-formula')].map((el) => el.shadowRoot!)
+    await waitFor(() => expect(excerpts()).toHaveLength(2))
+    expect(excerpts()[0].querySelector('math')).toBeTruthy()
+    expect(excerpts()[0].querySelector('svg')).toBeNull()
+    expect(excerpts()[1].querySelector('svg')).toBeTruthy()
+    expect(container.querySelector('iframe')).toBeNull()
+    rerender(renderChapters([]))
+    rerender(renderChapters([1, 7]))
+    expect(excerpts()[0].querySelector('h2')?.textContent).toBe('微颤')
+    expect(screen.getByRole('link').getAttribute('href')).toBe(textbook + '#lesson7')
+    expect(get).toHaveBeenCalledOnce()
+    expect(get.mock.calls[0][0]).toBe(textbook)
+    client.clear()
+  })
 })
 
 describe('本机诊断', () => {
+  it('旧报告缺失样本覆盖与来源、判定未知时保留实测分并提醒复核', async () => {
+    const old = { ...sample, health: undefined, banner: undefined }
+    expect(JSON.parse(summary(old)).缺项).toEqual(['历史快照未记录样本覆盖情况'])
+    const get = vi
+      .fn()
+      .mockResolvedValue({ ok: true, json: async () => ({ ...old, verdict: 'constructor' }) })
+    vi.stubGlobal('fetch', get)
+    const provider = new QueryClient()
+    render(
+      <QueryClientProvider client={provider}>
+        <App>
+          <Report
+            id="trial"
+            kind="behavior"
+            htmlUrl="/test.html"
+            onRecord={vi.fn()}
+            onCompare={vi.fn()}
+            compareLabel="和上一次对比"
+          />
+        </App>
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText(/未知判定.*constructor/)).toBeTruthy()
+    expect(screen.getByText('和上一次对比')).toBeTruthy()
+    expect(screen.getByText(/旧报告未记录样本覆盖情况/)).toBeTruthy()
+    expect(screen.getByText(/旧报告没有记录采集来源/)).toBeTruthy()
+    expect(screen.getByText('45 / 100')).toBeTruthy()
+    provider.clear()
+  })
+  it('槽位缺失时保留读数，断触留下的单点也有标记', () => {
+    const { rerender } = render(<Trajectory report={{ ...replay, slots: {} }} />)
+    expect(screen.getByText(/无法还原轨迹/)).toBeTruthy()
+    expect(screen.getByText('45 px')).toBeTruthy()
+    const action = replay.actions[0]
+    const actions = [
+      {
+        ...action,
+        l4_strokes: [
+          ...action.l4_strokes,
+          { events: [{ x_px: 72, y_px: 120, t_host_ms: 200 }] },
+          { events: [] },
+        ],
+      },
+    ]
+    rerender(<Trajectory report={{ ...replay, actions }} />)
+    const svg = screen.getByRole('img', { name: '意图、规划和触控轨迹' })
+    expect(svg.querySelectorAll('polyline[stroke-linecap="round"]')).toHaveLength(2)
+    expect(svg.querySelectorAll('circle[cx="72"][cy="120"]')).toHaveLength(2)
+    expect(svg.querySelectorAll('circle title')).toHaveLength(4)
+  })
   it('保留原分与缺项，结构化摘要排除图表和原始触控', () => {
     expect(equation(sample)).toBe('60 × 0.5 + 30 × 0.5 ≈ 45')
     expect(equation({ ...sample, weights: {}, total_score: null })).toContain('不足')

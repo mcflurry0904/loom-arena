@@ -1,0 +1,182 @@
+{
+  "sdk/arena-bridge.js": [
+    "src/cloth/arena-bridge.ts",
+    "src/cloth/capture.ts",
+    "src/cloth/client.ts",
+    "src/mobile/native.ts"
+  ],
+  "assets/react-DECisQQf.js": [
+    "commonjsHelpers.js",
+    "node_modules/react",
+    "node_modules/react-dom",
+    "node_modules/scheduler"
+  ],
+  "assets/primitives-BhFUP976.js": [
+    "node_modules/@ant-design/colors",
+    "node_modules/@ant-design/cssinjs",
+    "node_modules/@ant-design/cssinjs-utils",
+    "node_modules/@ant-design/fast-color",
+    "node_modules/@ant-design/icons",
+    "node_modules/@ant-design/icons-svg",
+    "node_modules/@ant-design/react-slick",
+    "node_modules/@babel/runtime",
+    "node_modules/@emotion/hash",
+    "node_modules/@emotion/unitless",
+    "node_modules/@rc-component/async-validator",
+    "node_modules/@rc-component/color-picker",
+    "node_modules/@rc-component/context",
+    "node_modules/@rc-component/mini-decimal",
+    "node_modules/@rc-component/mutate-observer",
+    "node_modules/@rc-component/portal",
+    "node_modules/@rc-component/qrcode",
+    "node_modules/@rc-component/tour",
+    "node_modules/@rc-component/trigger",
+    "node_modules/classnames",
+    "node_modules/dayjs",
+    "node_modules/json2mq",
+    "node_modules/rc-cascader",
+    "node_modules/rc-checkbox",
+    "node_modules/rc-collapse",
+    "node_modules/rc-dialog",
+    "node_modules/rc-drawer",
+    "node_modules/rc-dropdown",
+    "node_modules/rc-field-form",
+    "node_modules/rc-image",
+    "node_modules/rc-input",
+    "node_modules/rc-input-number",
+    "node_modules/rc-mentions",
+    "node_modules/rc-menu",
+    "node_modules/rc-motion",
+    "node_modules/rc-notification",
+    "node_modules/rc-overflow",
+    "node_modules/rc-pagination",
+    "node_modules/rc-picker",
+    "node_modules/rc-progress",
+    "node_modules/rc-rate",
+    "node_modules/rc-resize-observer",
+    "node_modules/rc-segmented",
+    "node_modules/rc-select",
+    "node_modules/rc-slider",
+    "node_modules/rc-steps",
+    "node_modules/rc-switch",
+    "node_modules/rc-table",
+    "node_modules/rc-tabs",
+    "node_modules/rc-textarea",
+    "node_modules/rc-tooltip",
+    "node_modules/rc-tree",
+    "node_modules/rc-tree-select",
+    "node_modules/rc-upload",
+    "node_modules/rc-util",
+    "node_modules/rc-virtual-list",
+    "node_modules/react-is",
+    "node_modules/resize-observer-polyfill",
+    "node_modules/string-convert",
+    "node_modules/stylis",
+    "node_modules/throttle-debounce"
+  ],
+  "assets/chat-DlxABKUf.js": [
+    "cloth/chat.html",
+    "src/cloth/chat-entry.ts",
+    "src/cloth/chat.ts"
+  ],
+  "assets/index-C2fYt-SS.js": [
+    "cloth/index.html",
+    "src/cloth/index.ts"
+  ],
+  "assets/swipe-DN2MWjJo.js": [
+    "cloth/swipe.html",
+    "src/cloth/swipe-entry.ts",
+    "src/cloth/swipe.ts"
+  ],
+  "assets/interference-m1HhuCc8.js": [
+    "src/cloth/events.ts",
+    "src/cloth/interference.ts"
+  ],
+  "assets/landscape-Cdr_CaiR.js": [
+    "src/cloth/checklist.ts",
+    "src/cloth/cloth.css",
+    "src/cloth/counters.ts",
+    "src/cloth/landscape.ts",
+    "src/cloth/layout.ts"
+  ],
+  "assets/index-Cl05YLK0.js": [
+    "index.html",
+    "node_modules/@babel/runtime",
+    "node_modules/@tanstack/query-core",
+    "node_modules/@tanstack/react-query",
+    "node_modules/antd",
+    "src/Boundary.tsx",
+    "src/Guide.tsx",
+    "src/Hall.tsx",
+    "src/api/client.ts",
+    "src/api/hooks.ts",
+    "src/api/http.ts",
+    "src/archive/Recent.tsx",
+    "src/archive/records.ts",
+    "src/common.tsx",
+    "src/main.tsx",
+    "src/navigation.ts",
+    "src/session/PhoneDesk.tsx",
+    "src/session/Slots.tsx",
+    "src/style.css",
+    "src/workbench/Diagram.tsx",
+    "src/workbench/Guided.tsx",
+    "src/workbench/Recording.tsx",
+    "src/workbench/Workbench.tsx",
+    "src/workbench/guided.css",
+    "src/workbench/readiness.ts",
+    "vite/preload-helper.js"
+  ],
+  "assets/index-Dcdv-6nz.js": [
+    "mobile/index.html",
+    "src/mobile/landing.css",
+    "src/mobile/landing.ts"
+  ],
+  "assets/index-CmFeyPrU.js": [
+    "puppet/index.html",
+    "src/mobile/capture.ts",
+    "src/mobile/native.ts",
+    "src/mobile/puppet.css",
+    "src/mobile/puppet.ts",
+    "src/mobile/targets.ts"
+  ],
+  "assets/dom-Dh8Fu-tR.js": [
+    "src/mobile/dom.ts"
+  ],
+  "assets/modulepreload-polyfill-B5Qt9EMX.js": [
+    "vite/modulepreload-polyfill.js"
+  ],
+  "assets/channel-CmNGC_D4.js": [
+    "src/mobile/channel.ts"
+  ],
+  "assets/Archive-DSVEuIL1.js": [
+    "node_modules/antd",
+    "src/archive/Archive.tsx"
+  ],
+  "assets/Lessons-T46w7JRj.js": [
+    "src/insights/Lessons.tsx"
+  ],
+  "assets/Report-DMD1bqEd.js": [
+    "node_modules/antd",
+    "src/insights/Charts.tsx",
+    "src/insights/Diagnostics.tsx",
+    "src/insights/Report.tsx",
+    "src/insights/math.ts",
+    "src/insights/snapshot.ts"
+  ],
+  "assets/insights-CrQkKCG3.js": [
+    "node_modules/antd",
+    "src/insights/Formula.tsx",
+    "src/insights/experiments.ts",
+    "src/insights/insights.css"
+  ],
+  "assets/Pair-Iw6xjXd4.js": [
+    "src/workbench/Pair.tsx"
+  ],
+  "assets/Compare-Diqr0Kiq.js": [
+    "src/archive/Compare.tsx"
+  ],
+  "assets/Live-COxHKL_K.js": [
+    "src/session/Live.tsx"
+  ]
+}

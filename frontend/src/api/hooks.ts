@@ -5,11 +5,12 @@ import { problem } from './http'
 import { go, readRoute } from '../navigation'
 import type { Job, PhysicalStart, Start } from './types'
 export const busy = (j?: Job) => !!j?.id && j.phase !== 'done' && j.phase !== 'failed'
-export const useJob = () =>
+// Hall owns the timer. Panels observe the same query without adding extra timers.
+export const useJob = (watch = false) =>
   useQuery({
     queryKey: ['job'],
     queryFn: ({ signal }) => client.job(signal),
-    refetchInterval: (q) => (busy(q.state.data) ? 520 : 3500),
+    refetchInterval: watch ? (q) => (busy(q.state.data) ? 520 : 30000) : false,
   })
 export const useSettings = () =>
   useQuery({
@@ -17,17 +18,17 @@ export const useSettings = () =>
     queryFn: ({ signal }) => client.settings(signal),
     staleTime: 60000,
   })
-export const useEnvironment = () =>
+export const useEnvironment = (checking = false) =>
   useQuery({
     queryKey: ['environment'],
     queryFn: ({ signal }) => client.environment(signal),
-    refetchInterval: 15000,
+    refetchInterval: checking ? 5000 : 60000,
   })
 export const useLibrary = () =>
   useQuery({
     queryKey: ['library'],
     queryFn: ({ signal }) => client.library(signal),
-    refetchInterval: 30000,
+    refetchInterval: 60000,
   })
 export const useExams = () =>
   useQuery({ queryKey: ['exams'], queryFn: ({ signal }) => client.exams(signal), staleTime: 60000 })
@@ -35,13 +36,13 @@ export const useArchive = () =>
   useQuery({
     queryKey: ['archive'],
     queryFn: ({ signal }) => client.archive(signal),
-    refetchInterval: 30000,
+    refetchInterval: 60000,
   })
-export const usePhones = () =>
+export const usePhones = (watching = false) =>
   useQuery({
     queryKey: ['phones'],
     queryFn: ({ signal }) => client.phones(signal),
-    refetchInterval: 1250,
+    refetchInterval: watching ? 1250 : 30000,
   })
 export const useActivity = (id?: string, live = false) =>
   useQuery({

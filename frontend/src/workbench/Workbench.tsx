@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Alert,
   AutoComplete,
@@ -12,6 +12,7 @@ import {
 } from 'antd'
 import {
   AimOutlined,
+  ReloadOutlined,
   CheckCircleFilled,
   ClockCircleOutlined,
   ExperimentOutlined,
@@ -37,7 +38,11 @@ import {
 import type { CaptureMode, Exam, PhysicalMode, Settings } from '../api/types'
 import { client } from '../api/client'
 import { date, Health, human, labels, Loading, option, ref } from '../common'
-import { go, useRoute } from '../navigation'
+import { go, useDeskRoute } from '../navigation'
+import { Boundary } from '../Boundary'
+import { HelpTerm } from '../Guide'
+import { Join } from '../session/PhoneDesk'
+import { missing } from './readiness'
 import Diagram, { summary } from './Diagram'
 import { Recent } from '../archive/Recent'
 
@@ -48,61 +53,134 @@ const hints: Record<PhysicalMode, string> = {
   virtual_stage: '通过虚拟网关发题，读取 3D 舞台触控。请先停止 Weaver，成绩仅作虚拟参考。',
 }
 const modeNames = { capture: 'Weaver 旁路直采', gateway: '虚拟机柜探针', sim_local: '离线模拟' }
-function Physical({ exam, cfg }: { exam: Exam; cfg: Settings }) {
-  const { args } = useRoute()
-  const phones = usePhones().data ?? []
+function Gate({ problems, check }: { problems: string[]; check: () => void }) {
+  if (!problems.length) return null
+  return (
+    <div className="explain" role="status">
+      {problems.map((text) => (
+        <span className="warn" key={text}>
+          {text}
+        </span>
+      ))}
+      <Button icon={<ReloadOutlined />} size="small" onClick={check}>
+        重新检查
+      </Button>
+    </div>
+  )
+}
+
+interface Setup {
+  exam: Exam
+  cfg: Settings
+  guided?: boolean
+}
+export function Physical({
+  exam,
+  cfg,
+  guided,
+  hand,
+  onReady,
+}: Setup & { hand?: boolean; onReady?: (ready: boolean) => void }) {
+  const { args } = useDeskRoute()
   const start = useStart(),
     running = busy(useJob().data)
   const preset = args.get('mode')
   const [mode, setMode] = useState<PhysicalMode>(
-    preset && Object.hasOwn(labels, preset) ? (preset as PhysicalMode) : 'offline_replay',
+    hand
+      ? 'human_mirror'
+      : preset && Object.hasOwn(labels, preset) && (!guided || preset !== 'human_mirror')
+        ? (preset as PhysicalMode)
+        : guided && !args.has('human')
+          ? 'virtual_stage'
+          : 'offline_replay',
   )
+  const needPhone = mode === 'puppet_phone' || mode === 'human_mirror'
+  const phoneQuery = usePhones(needPhone)
+  const phones = phoneQuery.isError ? [] : (phoneQuery.data ?? [])
+  const environment = useEnvironment(mode === 'puppet_phone' || mode === 'virtual_stage')
+  const env = environment.isError ? undefined : environment.data
   const [selected, setSlot] = useState<string | undefined>(args.get('slot_id') ?? undefined)
   const [approved, approve] = useState<string>()
   const slot =
     selected ??
-    phones.find((p) => p.mode === 'puppet')?.slot_id ??
-    phones[0]?.slot_id ??
+    (needPhone
+      ? (phones.find((p) => p.mode === 'puppet')?.slot_id ?? phones[0]?.slot_id)
+      : undefined) ??
+    (mode === 'virtual_stage' ? env?.stage[0] : undefined) ??
     cfg.slots[0] ??
     'phone_01'
   const device = phones.find((p) => p.slot_id === slot)
   const target = exam.id + '/' + slot
   const connect = useAction(() => client.switchPhone(slot, 'puppet'))
-  const needPhone = mode === 'puppet_phone' || mode === 'human_mirror'
+  const problems = missing(mode, env, [slot])
+  const paperReady = device?.mode === 'puppet'
+  useEffect(() => {
+    onReady?.(paperReady)
+  }, [paperReady, onReady])
+  const hardwareReady = mode === 'puppet_phone' && paperReady && !problems.length
+  useEffect(() => {
+    if (!hardwareReady) approve(undefined)
+  }, [hardwareReady])
   const valid =
     /^[\w-]{1,64}$/.test(slot) &&
+    !problems.length &&
     (!needPhone || device?.mode === 'puppet') &&
     (mode !== 'puppet_phone' || approved === target)
-  const env = useEnvironment().data
   return (
     <>
-      <label className="field">
-        运行方式
-        <Select<PhysicalMode>
-          aria-label="运行方式"
-          id="physical-mode"
-          value={mode}
-          onChange={(m) => {
-            setMode(m)
-            approve(undefined)
+      {!hand && (
+        <div className="field">
+          <span>
+            运行方式 <HelpTerm term={mode} />
+          </span>
+          <Select<PhysicalMode>
+            aria-label="运行方式"
+            id="physical-mode"
+            value={mode}
+            onChange={(m) => {
+              setMode(m)
+              setSlot(undefined)
+              approve(undefined)
+            }}
+            options={Object.entries(labels)
+              .filter(([v]) => !guided || v !== 'human_mirror')
+              .map(([value, label]) => ({ value, label }))}
+          />
+        </div>
+      )}
+      {(!guided || mode !== 'offline_replay') && (
+        <div className="field">
+          <span>
+            起始槽位 <HelpTerm term="slot" />
+          </span>
+          <AutoComplete
+            id="physical-slot"
+            aria-label="起始槽位"
+            value={slot}
+            onChange={(v) => {
+              setSlot(v)
+              approve(undefined)
+            }}
+            options={[
+              ...new Set([...phones.map((p) => p.slot_id), ...cfg.slots, ...(env?.stage ?? [])]),
+            ].map((value) => ({
+              value,
+            }))}
+          />
+        </div>
+      )}
+      {needPhone && !device && guided && <Join />}
+      <Gate problems={problems} check={() => void environment.refetch()} />
+      {guided && !!problems.length && !hand && (
+        <Button
+          onClick={() => {
+            setMode('offline_replay')
+            setSlot(undefined)
           }}
-          options={Object.entries(labels).map(([value, label]) => ({ value, label }))}
-        />
-      </label>
-      <label className="field">
-        起始槽位
-        <AutoComplete
-          id="physical-slot"
-          value={slot}
-          onChange={(v) => {
-            setSlot(v)
-            approve(undefined)
-          }}
-          options={[...new Set([...phones.map((p) => p.slot_id), ...cfg.slots])].map((value) => ({
-            value,
-          }))}
-        />
-      </label>
+        >
+          没有设备？切换到离线快速体验
+        </Button>
+      )}
       <div className={'explain ' + (mode === 'puppet_phone' ? 'danger' : '')}>
         <strong>
           {mode === 'offline_replay'
@@ -119,9 +197,16 @@ function Physical({ exam, cfg }: { exam: Exam; cfg: Settings }) {
         {needPhone &&
           device?.mode !== 'puppet' &&
           (device ? (
-            <Button loading={connect.isPending} onClick={() => connect.mutate(undefined)}>
+            <Button
+              type={guided ? 'primary' : 'default'}
+              disabled={running}
+              loading={connect.isPending}
+              onClick={() => connect.mutate(undefined)}
+            >
               切换到靶纸
             </Button>
+          ) : guided ? (
+            <small>扫码后选择与上方一致的槽号，等待手机完成校时。</small>
           ) : (
             <Button onClick={() => go('connect')} icon={<ScanOutlined />}>
               扫码连接手机
@@ -129,7 +214,7 @@ function Physical({ exam, cfg }: { exam: Exam; cfg: Settings }) {
           ))}
         {mode === 'puppet_phone' && (
           <Checkbox
-            disabled={device?.mode !== 'puppet'}
+            disabled={device?.mode !== 'puppet' || !!problems.length}
             checked={approved === target}
             onChange={(e) => approve(e.target.checked ? target : undefined)}
           >
@@ -150,17 +235,29 @@ function Physical({ exam, cfg }: { exam: Exam; cfg: Settings }) {
           start.mutate({ exam: exam.id, mode, slot_id: slot })
         }}
       >
-        {running ? '考试进行中' : '开始体能考'}
+        {running
+          ? '考试进行中'
+          : hand
+            ? '开始人手挑战'
+            : guided && args.has('human')
+              ? mode === 'offline_replay'
+                ? '模拟机器做同一套题'
+                : '让机器做同一套题'
+              : '开始体能考'}
       </Button>
     </>
   )
 }
-function Behavior({ exam, cfg }: { exam: Exam; cfg: Settings }) {
-  const params = useRoute().args
+export function Behavior({ exam, cfg, guided }: Setup) {
+  const params = useDeskRoute().args
   const library = useLibrary().data
-  const env = useEnvironment().data
   const start = useStart()
-  const [mode, setMode] = useState<CaptureMode>(params.has('baseline') ? 'sim_local' : 'capture')
+  const [mode, setMode] = useState<CaptureMode>(
+    params.has('baseline') && !guided ? 'sim_local' : 'capture',
+  )
+  const environment = useEnvironment(mode !== 'sim_local')
+  const env = environment.isError ? undefined : environment.data
+  const problems = missing(mode, env, cfg.slots)
   const [baseline, select] = useState(params.get('baseline') ?? undefined)
   const [name, setName] = useState('')
   const [actions, setActions] = useState<number | null>(Math.min(cfg.actions, 500))
@@ -169,13 +266,14 @@ function Behavior({ exam, cfg }: { exam: Exam; cfg: Settings }) {
   const [strategy, setStrategy] = useState('naive_round_robin')
   const [confirmed, confirm] = useState(false)
   const refs = library?.runs.filter((r) => ref(r) && (human(r) || mode === 'sim_local')) ?? []
-  const base =
-    refs.find((r) => r.run_id === baseline) ??
-    refs.find((r) => r.run_id === library?.default) ??
-    refs[0]
+  const chosen = refs.find((r) => r.run_id === baseline)
+  const base = guided
+    ? chosen
+    : (chosen ?? refs.find((r) => r.run_id === library?.default) ?? refs[0])
   const job = useJob()
   const valid =
     base &&
+    !problems.length &&
     (mode !== 'gateway' || confirmed) &&
     !busy(job.data) &&
     (mode === 'capture' ? (duration ?? exam.seconds) > 0 : !!actions)
@@ -193,10 +291,13 @@ function Behavior({ exam, cfg }: { exam: Exam; cfg: Settings }) {
   }
   return (
     <>
-      <label className="field">
-        采集方式
+      <div className="field">
+        <span>
+          采集方式 <HelpTerm term={mode} />
+        </span>
         <Select<CaptureMode>
           id="capture-mode"
+          aria-label="采集方式"
           value={mode}
           onChange={(v) => {
             setMode(v)
@@ -204,19 +305,35 @@ function Behavior({ exam, cfg }: { exam: Exam; cfg: Settings }) {
           }}
           options={Object.entries(modeNames).map(([value, label]) => ({ value, label }))}
         />
-      </label>
-      <label className="field">
-        参考卷
-        <Select
-          showSearch
-          optionFilterProp="label"
-          value={base?.run_id}
-          placeholder="选择真人标准卷"
-          onChange={select}
-          options={refs.map(option)}
-        />
-      </label>
-      <Health run={base} />
+      </div>
+      <Gate problems={problems} check={() => void environment.refetch()} />
+      {guided && !!problems.length && (
+        <Button
+          onClick={() => {
+            setMode('sim_local')
+            confirm(false)
+          }}
+        >
+          没有舞台？切换到离线模拟
+        </Button>
+      )}
+      {!guided && (
+        <div className="field">
+          <span>
+            参考卷 <HelpTerm term="baseline" />
+          </span>
+          <Select
+            showSearch
+            optionFilterProp="label"
+            value={base?.run_id}
+            placeholder="选择真人标准卷"
+            onChange={select}
+            options={refs.map(option)}
+          />
+        </div>
+      )}
+      {!guided && <Health run={base} />}
+      {guided && !base && <Alert type="warning" message="参考卷不可用，请返回上一步重新选择。" />}
       {mode === 'capture' ? (
         <>
           <div className="pair">
@@ -243,7 +360,7 @@ function Behavior({ exam, cfg }: { exam: Exam; cfg: Settings }) {
             </label>
           </div>
           <small>
-            只读旁路。
+            请让 Weaver 自行运行。考场只旁听，不发动作。
             {env?.stage.length ? '已发现 ' + env.stage.length + ' 台虚拟手机。' : '舞台尚未连接。'}
             填写本机端口后可逐笔核验来源。场景语义由布局推断。
           </small>
@@ -275,8 +392,9 @@ function Behavior({ exam, cfg }: { exam: Exam; cfg: Settings }) {
             </label>
           </div>
           <small>
-            {cfg.slots.length} 台手机，共 {(actions ?? 0) * cfg.slots.length}{' '}
-            次动作。探针成绩仅供内部联调。
+            {strategy === 'naive_round_robin' ? '每台做一次就换机。' : '每台连做几次再换机。'}
+            {cfg.slots.length} 台手机，共 {(actions ?? 0) * cfg.slots.length} 次动作。
+            {mode === 'sim_local' ? '本机生成，不控制设备。' : '只发给虚拟机柜。'}仅供内部联调。
           </small>
           {mode === 'gateway' && (
             <Checkbox checked={confirmed} onChange={(e) => confirm(e.target.checked)}>
@@ -335,7 +453,7 @@ function Preview({ exam, close }: { exam: Exam; close: () => void }) {
 }
 export default function Workbench() {
   const options = useRef<HTMLElement>(null)
-  const { view, args } = useRoute()
+  const { view, args } = useDeskRoute()
   const [kind, select] = useState<'physical' | 'behavioral'>(
     view === 'exam' ? 'behavioral' : 'physical',
   )
@@ -371,7 +489,7 @@ export default function Workbench() {
     <>
       <div className="heading">
         <div>
-          <h1>考试工作台</h1>
+          <h2>直接选择考卷</h2>
           <p>选择一份考卷，检查机器执行和真人操作之间的差异。</p>
         </div>
         <div className="tools">
@@ -394,6 +512,7 @@ export default function Workbench() {
           >
             考官自检
           </Button>
+          <HelpTerm term="audit" />
           <Button icon={<MobileOutlined />} onClick={() => go('record')}>
             录真人标准卷
           </Button>
@@ -422,7 +541,12 @@ export default function Workbench() {
                 { value: 'behavioral', label: '仿人考', icon: <TeamOutlined /> },
               ]}
             />
-            <small>{kind === 'physical' ? '检查落点、轨迹和时序' : '对照真人动作与会话节奏'}</small>
+            <span>
+              <small>
+                {kind === 'physical' ? '检查落点、轨迹和时序' : '对照真人动作与会话节奏'}
+              </small>
+              <HelpTerm term={kind === 'physical' ? 'physical' : 'behavior'} />
+            </span>
           </div>
           <div className="paper-grid">
             {choices.map((p) => {
@@ -496,7 +620,11 @@ export default function Workbench() {
           )}
         </aside>
       </section>
-      {preview && <Preview exam={active} close={() => show(false)} />}
+      {preview && (
+        <Boundary onBack={() => show(false)}>
+          <Preview exam={active} close={() => show(false)} />
+        </Boundary>
+      )}
       <Recent />
     </>
   )

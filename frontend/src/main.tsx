@@ -4,6 +4,7 @@ import { ConfigProvider, App } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Hall from './Hall'
+import { Boundary } from './Boundary'
 import './style.css'
 
 const cache = new QueryClient({
@@ -43,7 +44,9 @@ createRoot(document.getElementById('root')!).render(
     >
       <QueryClientProvider client={cache}>
         <App>
-          <Hall />
+          <Boundary>
+            <Hall />
+          </Boundary>
         </App>
       </QueryClientProvider>
     </ConfigProvider>

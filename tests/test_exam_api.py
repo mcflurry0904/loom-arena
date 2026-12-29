@@ -1,4 +1,6 @@
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from functools import partial
 
@@ -14,6 +16,8 @@ from loom_arena.models import Run, Session
 from loom_arena.server import create_app
 from loom_arena.storage import SessionStore
 from tests.test_console import API, local_client, phone, tap, wait
+from tests.test_exam_storage import audit as audit_fixture
+from tests.test_mobile import START, sync
 from tests.test_red_probe_and_e2e import SLOT
 
 
@@ -57,6 +61,54 @@ def test_archive_round_trip(tmp_path):
             "捕获 8/8" in joint.text and "joint_scorecard" in joint.headers["content-disposition"]
         )
         assert c.get(API + "exam-results/missing.html").status_code == 404
+        for headers in (
+            {"Origin": "https://example.com"},
+            {"Host": "outside.test"},
+            {"Sec-Fetch-Site": "cross-site"},
+        ):
+            assert c.delete(url, headers=headers).status_code == 403
+        for rid in ("challenge", a["run_id"], ids[1]):
+            endpoint = API + "exam-results/" + rid
+            assert c.delete(endpoint).is_success
+            assert c.get(endpoint + ".json").status_code == 404
+            assert c.delete(endpoint).status_code == 404
+        assert [e["run_id"] for e in c.get(API + "exam-results").json()] == [ids[0]]
+        assert db.latest_results() == (db.exam_result(ids[0]), None, None)
+        assert (tmp_path / ids[1] / "physical_report.html").is_file()
+        assert db.db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert not db.db.execute("PRAGMA foreign_key_check").fetchall()
+
+
+def test_delete_blocked_during_physical_and_audit(tmp_path, monkeypatch):
+    cfg = load_config()
+    cfg.arena.artifacts_dir = tmp_path
+    entered, resume = threading.Event(), threading.Event()
+
+    async def slow_audit(*_):
+        entered.set()
+        assert resume.wait(10)
+        return audit_fixture()
+
+    monkeypatch.setattr("loom_arena.exam_api.self_audit", slow_audit)
+    with SessionStore(":memory:") as db, local_client(create_app(cfg, store=db)) as c:
+        snapshot = audit_fixture()
+        db.save_exam(snapshot)
+        url = API + "exam-results/" + snapshot.run_id
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            audit = pool.submit(c.post, API + "self-audit")
+            try:
+                assert entered.wait(10)
+                assert c.delete(url).status_code == 409
+            finally:
+                resume.set()
+            assert audit.result().is_success
+        with c.websocket_connect("/ws/mobile") as ws:
+            sync(ws)
+            assert c.post(API + "physical", json=START).status_code == 202
+            assert c.delete(url).status_code == 409
+            assert db.exam_result(snapshot.run_id) == snapshot
+        wait(c, "failed")
+        assert c.delete(url).is_success
 
 
 def test_remote_blocked():
@@ -69,6 +121,7 @@ def test_remote_blocked():
         for route in ("exams", "exam-results", "exam-results/id.json", "joint_scorecard.html"):
             assert c.get(API + route).status_code == 403
         assert c.post(API + "self-audit").status_code == 403
+        assert c.delete(API + "exam-results/any").status_code == 403
         assert c.get("/api/v1/cloth/config").status_code == 403
         assert "interference" in c.get("/api/v1/ingest/scene").json()
 

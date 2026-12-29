@@ -158,8 +158,11 @@ def test_reports_and_roles(tmp_path):
         old, new = ids
         assert c.patch(API + "runs/" + old, json={"make_default": True}).status_code == 409
         assert start("diff", candidate=old, previous=old).status_code == 409
-        assert start("diff", candidate=new, previous=old).is_success
+        assert start("diff", candidate=new, previous=old, exam_id="").is_success
         wait(c)
+        for candidate in (old, new):
+            report = db.result(candidate, ref)
+            assert report.exam_id == "" and report.health["focus"] == {}
         assert start("analyze", candidate=new).is_success
         wait(c)
         params = {"candidate": new, "baseline": ref}
@@ -242,6 +245,34 @@ async def test_offline_environment(monkeypatch):
         httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(offline))
     )
     assert await console.environment(load_config()) == {"stage": [], "gateway": "offline"}
+
+
+@pytest.mark.parametrize(
+    ("extra", "ready"),
+    [
+        ({}, True),
+        ({"state": "busy"}, False),
+        ({"z_is_down": True}, False),
+        ({"read_only": True}, False),
+        ({"readonly": True}, False),
+        ({"active_trace_id": "moving"}, False),
+        ({"rack_id": "wrong"}, False),
+    ],
+)
+async def test_hardware_indicator_is_read_only(monkeypatch, extra, ready):
+    def respond(request):
+        assert request.method == "GET"
+        if request.url.path == "/api/slots":
+            return httpx.Response(200, json=[])
+        status = {"driver": "hardware", "state": "idle", "z_is_down": False}
+        return httpx.Response(200, json={**status, **extra})
+
+    monkeypatch.setattr(
+        httpx, "AsyncClient", partial(httpx.AsyncClient, transport=httpx.MockTransport(respond))
+    )
+    assert await console.environment(load_config()) == {
+        "gateway": "nonvirtual", "stage": [], "hardware_ready": ready
+    }
 
 
 def test_gateway_refuses_hardware(monkeypatch):

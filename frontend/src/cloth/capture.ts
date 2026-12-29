@@ -1,3 +1,4 @@
+import { nativeContact } from '../mobile/native'
 import type { NativeInput } from '../mobile/protocol'
 import type { Hit, Point, UiEvent } from './events'
 
@@ -53,13 +54,9 @@ export function nativeSource(push: (row: Point) => void) {
     const envelope = 'events' in input ? input : null
     for (const p of Array.isArray(input) ? input : 'events' in input ? input.events : [input]) {
       const id = p.pointer_id ?? p.pointerId ?? -1
-      const [w, h] = p.screen_px ?? envelope?.screen_px ?? [innerWidth, innerHeight]
-      const sx = innerWidth / w
-      const sy = innerHeight / h
-      const x = (p.x_px ?? p.x ?? NaN) * sx
-      const y = (p.y_px ?? p.y ?? NaN) * sy
-      if (!Number.isFinite(x + y)) continue
-      const hit = document.elementFromPoint(x, y)
+      const contact = nativeContact(p, envelope?.screen_px)
+      if (!contact) continue
+      const hit = document.elementFromPoint(contact.x_px, contact.y_px)
       if (p.action === 'down') {
         excluded.delete(id)
         if (hit?.closest('[data-recorder]')) excluded.add(id)
@@ -68,16 +65,11 @@ export function nativeSource(push: (row: Point) => void) {
         if (p.action === 'up' || p.action === 'cancel') excluded.delete(id)
         continue
       }
-      const major = p.touchMajor ?? p.touch_major
-      const minor = p.touchMinor ?? p.touch_minor
       push({
         pointer_id: id,
         action: p.action,
-        x_px: x,
-        y_px: y,
+        ...contact,
         ts_ms: epoch(p.ts_ms ?? p.t_client_ms ?? performance.now()),
-        touch_major: major != null ? major * sx : undefined,
-        touch_minor: minor != null ? minor * sy : undefined,
         pressure: p.pressure,
         ...target(hit),
       })

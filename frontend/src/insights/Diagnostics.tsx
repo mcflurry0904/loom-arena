@@ -1,6 +1,7 @@
 import { Button, Tag } from 'antd'
 import { DownOutlined, UpOutlined } from '@ant-design/icons'
 import { useState, type ReactNode } from 'react'
+import { HelpTerm } from '../Guide'
 import { Formula } from './Formula'
 import { format } from './experiments'
 import { evidence, gateInfo, risks } from './math'
@@ -22,7 +23,7 @@ function Detail({ index }: { index?: number }) {
   return (
     index != null && (
       <>
-        <Button type="link" onClick={() => setOpen(!open)}>
+        <Button type="link" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? '收起原理' : '看公式和例子'}
         </Button>
         {open && <Formula chapter={index} />}
@@ -105,7 +106,7 @@ export function PhysicalReview({ s }: { s: Physical }) {
         {s.mirror && <p>已配对人手同卷，查看「原始报告」中的机手对照图。</p>}
       </section>
       <Trajectory report={s} />
-      <h3>门禁明细</h3>
+      <h3>逐项看是否达标</h3>
       <p>点击一行查看测量方法。缺测项不能当作通过。</p>
       {checks.map((c) => {
         const [title, tip, expression, lesson] = gateInfo(c.metric)
@@ -116,7 +117,7 @@ export function PhysicalReview({ s }: { s: Physical }) {
           <Metric
             key={c.module + c.metric}
             name={title}
-            caption={modules[c.module] + ' ' + c.threshold}
+            caption={(modules[c.module] ?? c.module) + ' ' + c.threshold}
             reading={value + ' ' + c.unit + ' ' + result}
             tone={tone}
           >
@@ -150,7 +151,7 @@ export function BehaviorReview({ s, onRecord }: { s: Behavior; onRecord: () => v
   const layer = s.layers[active]
   const rows = Object.entries(layer.risks).sort(([, a], [, b]) => b - a)
   const initial = s.hints[0]
-  const gaps = health.gaps ?? ['旧快照缺少样本覆盖统计，请重新分析。']
+  const gaps = health?.gaps
   return (
     <>
       <section className="ins-panel">
@@ -176,16 +177,20 @@ export function BehaviorReview({ s, onRecord }: { s: Behavior; onRecord: () => v
         )}
         <div className="ins-line">
           <span>
-            标准卷有效滑动 <code>{health.valid_swipes ?? '—'} / 20</code>
-            {health.ml_missing ? '，还差 ' + health.ml_missing + ' 条' : ''}
+            标准卷有效滑动 <code>{health?.valid_swipes ?? '—'} / 20</code>
+            {health?.ml_missing ? '，还差 ' + health.ml_missing + ' 条' : ''}
+            <HelpTerm term="ml" />
           </span>
-          {gaps.length > 0 && (
+          {(!gaps || gaps.length > 0) && (
             <Button onClick={onRecord} size="small">
               补录真人标准卷
             </Button>
           )}
         </div>
-        {gaps.length > 0 && (
+        {!gaps && (
+          <p className="ins-warn">旧报告未记录样本覆盖情况。请用原来的两份考卷重新分析。</p>
+        )}
+        {gaps && gaps.length > 0 && (
           <details className="ins-warning">
             <summary>查看 {gaps.length} 项样本缺口</summary>
             <ul>
@@ -307,6 +312,9 @@ export function AuditReview({ s }: { s: Audit }) {
   return (
     <>
       <h3>考官混淆矩阵</h3>
+      <p>
+        给考官一组答案已知的样本，看看它漏掉了哪些故障、错判了哪些正常操作。点下方数字查看样本。
+      </p>
       <p>
         捕获 {m.tp}/{m.tp + m.fn} 误报 {m.fp} 正常通过 {m.tn}/{m.tn + m.fp + m.inconclusive}{' '}
         {s.holdout_source === 'recorded_human' ? '真人留出' : '合成留出'}

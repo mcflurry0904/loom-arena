@@ -7,13 +7,16 @@ export interface ReportProps {
   htmlUrl: string
   jsonUrl?: string
   onCompare: () => void
+  compareLabel?: string
   onRecord: () => void
 }
 
 interface Source {
-  provenance: 'production_live' | 'virtual_stage' | 'probe_or_synthetic_ref'
-  banner: string
+  provenance?: 'production_live' | 'virtual_stage' | 'probe_or_synthetic_ref'
+  banner?: string
 }
+
+export const unknownSource = '内部联调参考 · 旧报告没有记录采集来源，无法验证实战表现。'
 
 export interface PhysicalCheck {
   module: string
@@ -44,7 +47,7 @@ export interface Physical extends Source {
   patch_yaml: string
   summary: { title?: string }
   suite_name: string
-  slots: Record<string, { screen_resolution: Point }>
+  slots?: Partial<Record<string, { screen_resolution: Point }>>
   actions: Action[]
   checks: PhysicalCheck[]
   recommendations: string[]
@@ -82,7 +85,12 @@ export interface Behavior extends Source {
   baseline: { name: string; run_id: string }
   total_score: number | null
   counts: { strokes: number; slots: number }
-  health: { valid_swipes?: number; candidate_swipes?: number; ml_missing?: number; gaps?: string[] }
+  health?: {
+    valid_swipes?: number
+    candidate_swipes?: number
+    ml_missing?: number
+    gaps?: string[]
+  }
   layers: Record<
     Area,
     {
@@ -125,7 +133,7 @@ export function nameOf(s: Snapshot) {
 export function summary(s: Snapshot) {
   const head = {
     名称: nameOf(s),
-    来源: s.banner,
+    来源: s.banner || unknownSource,
     编号: 'candidate' in s ? s.candidate.run_id : s.run_id,
     结论: 'actions' in s ? s.overall_status : s.verdict,
   }
@@ -159,7 +167,7 @@ export function summary(s: Snapshot) {
       参考卷: s.baseline.name,
       动作数: s.counts.strokes,
       暴露风险分: s.total_score,
-      缺项: s.health.gaps ?? ['历史快照未记录样本覆盖情况'],
+      缺项: s.health?.gaps ?? ['历史快照未记录样本覆盖情况'],
       分层: layers.map((k) => ({
         名称: areas[k],
         得分: s.layers[k].score,

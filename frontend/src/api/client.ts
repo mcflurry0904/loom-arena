@@ -49,6 +49,7 @@ export const client = {
   edit: (id: string, body: { name?: string; make_default?: boolean }) =>
     change<void>('runs/' + enc(id), body, 'PATCH'),
   remove: (id: string) => change<void>('runs/' + enc(id), undefined, 'DELETE'),
+  removeExam: (id: string) => change<void>('exam-results/' + enc(id), undefined, 'DELETE'),
   start: (data: Start) => change<Job>('jobs', data),
   physical: (data: PhysicalStart) => change<Job>('physical', data),
   audit: () => change<Audit>('self-audit'),

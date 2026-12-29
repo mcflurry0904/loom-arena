@@ -104,7 +104,18 @@ async def environment(cfg: ArenaConfig) -> dict[str, Any]:
             if rack["driver"] != "virtual"
             else ("ready" if rack.get("state") == "idle" else "busy")
         )
-    return {"stage": slots, "gateway": status}
+    result: dict[str, Any] = {"stage": slots, "gateway": status}
+    if isinstance(rack, dict) and rack.get("driver") == "hardware":
+        # 只读指示灯。实际派发仍由 GatewayClient 重新检查状态、槽位和警报。
+        result["hardware_ready"] = (
+            rack.get("rack_id", gateway.rack_id) == gateway.rack_id
+            and rack.get("state") == "idle"
+            and rack.get("z_is_down") is False
+            and not rack.get("active_trace_id")
+            and not rack.get("read_only")
+            and not rack.get("readonly")
+        )
+    return result
 
 
 class Desk:

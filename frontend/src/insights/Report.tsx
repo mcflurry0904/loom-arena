@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { App, Alert, Button, Segmented, Spin, Tag } from 'antd'
 import { CopyOutlined, DownloadOutlined, ExportOutlined } from '@ant-design/icons'
 import { copyText, prefix, problem, request } from '../api/http'
-import { nameOf, summary, type ReportProps, type Snapshot } from './snapshot'
+import { HelpTerm } from '../Guide'
+import { nameOf, summary, unknownSource, type ReportProps, type Snapshot } from './snapshot'
 import { AuditReview, BehaviorReview, PhysicalReview } from './Diagnostics'
 import './insights.css'
 
@@ -41,7 +42,10 @@ export default function Report(props: ReportProps) {
     )
   const s = q.data
   const verdict = 'actions' in s ? s.overall_status : s.verdict
-  const [color, label] = outcomes[verdict]
+  const [color, label] = Object.hasOwn(outcomes, verdict)
+    ? outcomes[verdict]
+    : ['default', '未知判定，请复核原始报告']
+  const live = s.provenance === 'production_live' && !!s.banner
   const download = htmlUrl + (htmlUrl.includes('?') ? '&' : '?') + 'download=true'
   const copy = async (value: string) => {
     try {
@@ -61,17 +65,22 @@ export default function Report(props: ReportProps) {
           </Tag>
         </h2>
         <Button onClick={onCompare}>
-          {'matrix' in s
-            ? '综合联考总单'
-            : 'actions' in s && s.mode === 'human_mirror'
-              ? '机手对照'
-              : '前后对比'}
+          {props.compareLabel ??
+            ('matrix' in s
+              ? '综合联考总单'
+              : 'actions' in s && s.mode === 'human_mirror'
+                ? '机手对照'
+                : '前后对比')}
         </Button>
       </div>
       <Alert
-        type={s.provenance === 'production_live' ? 'info' : 'warning'}
+        type={live ? 'info' : 'warning'}
         showIcon
-        message={s.banner}
+        message={
+          <>
+            {s.banner || unknownSource} <HelpTerm term="source" />
+          </>
+        }
       />
       <div className="ins-actions ins-tools">
         <Segmented
@@ -84,7 +93,7 @@ export default function Report(props: ReportProps) {
         </Button>
         {'actions' in s && s.patch_yaml && (
           <Button onClick={() => void copy(s.patch_yaml)}>
-            复制 machine.yaml {s.provenance === 'production_live' ? '候选补丁' : '演示值'}
+            复制 machine.yaml {live ? '候选补丁' : '演示值'}
           </Button>
         )}
         <Button icon={<DownloadOutlined />} href={download} download>

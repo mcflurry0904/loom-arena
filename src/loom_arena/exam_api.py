@@ -44,6 +44,17 @@ def install_exams(app: FastAPI, desk: Desk) -> None:
     def archive() -> list[dict[str, Any]]:
         return db.exam_library()
 
+    @api.delete("/exam-results/{rid}")
+    async def delete(rid: str) -> None:
+        # Self-audit owns the guard throughout grading without creating a desk.task.
+        # Reject a conflicting deletion now instead of queuing it behind the audit.
+        if desk.guard.locked():
+            raise HTTPException(409, "考场正在处理任务，请等任务结束后再删除考卷。")
+        async with desk.guard:
+            if desk.busy:
+                raise HTTPException(409, "请先结束考试，再删除考卷。")
+            await asyncio.to_thread(db.delete_exam, rid)
+
     @api.post("/self-audit")
     async def audit() -> AuditReport:
         def run() -> AuditReport:

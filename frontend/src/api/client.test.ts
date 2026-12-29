@@ -82,6 +82,7 @@ it('keeps creation, remote control, archive edits and starts on their original A
   await client.switchPhone('A/3', 'puppet')
   await client.edit('h#1', { name: '补录', make_default: true })
   await client.remove('h#2')
+  await client.removeExam('audit#3')
   await client.start(capture)
   await client.physical(physical)
   await client.audit()
@@ -100,6 +101,7 @@ it('keeps creation, remote control, archive edits and starts on their original A
     ['/api/v1/console/phones/A%2F3/switch', 'POST', { mode: 'puppet' }],
     ['/api/v1/console/runs/h%231', 'PATCH', { name: '补录', make_default: true }],
     ['/api/v1/console/runs/h%232', 'DELETE', undefined],
+    ['/api/v1/console/exam-results/audit%233', 'DELETE', undefined],
     ['/api/v1/console/jobs', 'POST', capture],
     ['/api/v1/console/physical', 'POST', physical],
     ['/api/v1/console/self-audit', 'POST', undefined],
@@ -108,6 +110,8 @@ it('keeps creation, remote control, archive edits and starts on their original A
 })
 
 it.each([
+  [400, 'Bad Request', '请求参数有误'],
+  [400, '请选择当前电脑的局域网地址和真人卷。', '局域网地址'],
   [403, 'forbidden', '127.0.0.1'],
   [404, 'missing', '未找到记录'],
   [409, '终端已断开', '终端已断开'],

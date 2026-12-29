@@ -1,0 +1,383 @@
+.header-row {
+  gap: clamp(16px, 3.3vw, 62px);
+}
+.manual,
+.term-help {
+  font: inherit;
+  border: none;
+  background: white;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  color: #425371;
+  font-weight: 550;
+  padding: 6px;
+  border-radius: 6px;
+}
+.term-help {
+  color: #627793;
+  padding: 3px;
+  vertical-align: middle;
+}
+.manual:hover,
+.term-help:hover {
+  color: var(--blue);
+  background: #edf4ff;
+}
+.manual-content section {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.definition {
+  font-size: 14px;
+  max-width: min(78vw, 340px);
+  line-height: 1.7;
+}
+.definition p {
+  color: var(--ink);
+  margin: 4px 0;
+}
+.manual-content .definition {
+  max-width: none;
+}
+.manual-content .definition p {
+  color: #3e4b60;
+}
+.three-ways {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.three-ways > div {
+  background: var(--panel);
+  border-radius: 10px;
+  padding: 14px 3px;
+  display: grid;
+  text-align: center;
+  gap: 5px;
+  font-size: 13px;
+}
+.three-ways svg {
+  font-size: 24px;
+  color: var(--blue);
+}
+.three-ways > div:nth-child(2) svg {
+  color: #0a8269;
+}
+.three-ways > div:nth-child(3) svg {
+  color: #995009;
+}
+.equipment p {
+  margin-bottom: 8px;
+}
+.equipment strong {
+  display: inline-block;
+  color: var(--ink);
+  min-width: 7em;
+}
+.flow-heading {
+  margin: 4px 0 22px;
+}
+.missions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+.mission,
+.choice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  font: inherit;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: clamp(18px, 2vw, 32px);
+  gap: 16px;
+  min-width: 0;
+  transition:
+    border-color 0.18s,
+    background 0.18s;
+}
+.mission {
+  --accent: #0b816e;
+  --tint: #f1faf8;
+}
+.mission.test {
+  --accent: #2563eb;
+  --tint: #f3f7ff;
+}
+.mission.pk {
+  --accent: #ba4069;
+  --tint: #fff6f9;
+}
+.mission.try {
+  --accent: #b3520b;
+  --tint: #fff9ef;
+}
+.mission-copy {
+  display: grid;
+  gap: 6px;
+  flex: 1;
+}
+.mission-copy strong {
+  font-size: clamp(18px, 1.5vw, 21px);
+  letter-spacing: -0.3px;
+}
+.mission-copy > span {
+  color: #52627b;
+  text-wrap: pretty;
+}
+.mission-copy small {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--accent);
+  margin-top: 14px;
+  font-weight: 600;
+}
+.mission .schematic {
+  width: 36%;
+  max-width: 210px;
+  height: auto;
+  overflow: visible;
+}
+.mission:hover,
+.mission:focus-visible {
+  border-color: var(--accent);
+  background: var(--tint);
+}
+.mission:hover .schematic > g {
+  transform: scale(1.07);
+}
+.mission small svg {
+  transition: transform 0.2s;
+}
+.mission:hover small svg {
+  transform: translateX(5px);
+}
+.workflow {
+  max-width: 840px;
+  margin: 36px auto 0;
+}
+.flow-body {
+  padding: clamp(16px, 3vw, 32px);
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  overflow-wrap: anywhere;
+}
+.flow-body > .field {
+  font-size: 14px;
+}
+.flow-body .explain {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.flow-body .field > span {
+  font-weight: 600;
+}
+.choice {
+  justify-content: start;
+  padding: 18px;
+  gap: 20px;
+  border-radius: 10px;
+}
+.choice:enabled:hover {
+  border-color: var(--blue);
+  background: #f7faff;
+}
+.choice:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+.choice > span:first-child,
+.choice .schematic {
+  width: 100px;
+  flex: none;
+  height: auto;
+  font-size: 30px;
+  color: var(--blue);
+  justify-content: center;
+}
+.choice > span:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+.choice strong,
+.choice small {
+  display: block;
+}
+.choice strong {
+  font-size: 17px;
+  margin-bottom: 4px;
+}
+.paper-note,
+.sample-check {
+  border-radius: 10px;
+  padding: 15px;
+  background: var(--panel);
+}
+.paper-note {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.paper-note .schematic {
+  width: 140px;
+  height: auto;
+  flex: none;
+}
+.paper-note small {
+  font-family: var(--mono);
+}
+.flow-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.flow-phone {
+  background: #f1faf8;
+  border-radius: 8px;
+  padding: 12px;
+  flex-wrap: wrap;
+}
+.duel {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 1.6fr);
+  align-items: center;
+  gap: 28px;
+}
+.duel > svg {
+  height: min(55vh, 410px);
+  max-width: 100%;
+  justify-self: center;
+}
+.duel button {
+  font-family: var(--mono);
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  background: #fff;
+  width: 36px;
+  height: 36px;
+}
+.duel button:hover {
+  border-color: var(--blue);
+}
+.duel button[aria-pressed='true'] {
+  background: var(--blue);
+  color: white;
+}
+@media (max-width: 1060px) {
+  .header-row {
+    gap: 15px;
+  }
+  .header-row nav {
+    gap: 15px;
+  }
+  .header-row > .tools {
+    gap: 3px;
+  }
+}
+@media (max-width: 940px) {
+  .mission .schematic {
+    width: 30%;
+  }
+  .header-row {
+    gap: 6px;
+  }
+}
+@media (max-width: 740px) {
+  .missions,
+  .duel {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .mission {
+    padding: 17px;
+  }
+  .mission-copy small {
+    margin-top: 3px;
+  }
+  .mission .schematic {
+    width: 28%;
+  }
+  .choice {
+    padding: 14px;
+    gap: 10px;
+  }
+  .choice > span:first-child,
+  .choice .schematic {
+    width: 58px;
+  }
+  .paper-note .schematic {
+    display: none;
+  }
+  .duel > svg {
+    max-height: 210px;
+  }
+  .workflow {
+    margin-top: 16px;
+  }
+}
+@media (max-width: 570px) {
+  .manual span:last-child,
+  .env-label,
+  .choice .schematic,
+  .choice > span:first-child {
+    display: none;
+  }
+  .header-row > .tools {
+    gap: 1px;
+  }
+  .header-row > .tools button {
+    padding-inline: 6px;
+  }
+  .mission {
+    gap: 8px;
+  }
+  .mission-copy strong {
+    font-size: 17px;
+  }
+  .mission-copy > span {
+    font-size: 13px;
+  }
+  .mission .schematic {
+    width: 26%;
+  }
+  .flow-heading {
+    margin-bottom: 16px;
+  }
+  .flow-heading h1 {
+    font-size: 21px;
+  }
+  .flow-body .row {
+    flex-wrap: wrap;
+  }
+  .stack.workflow {
+    max-width: 100%;
+  }
+  .flow-body .tools > button {
+    white-space: normal;
+    height: auto;
+    min-height: 34px;
+  }
+}
+@media (max-width: 365px) {
+  .header-row .brand {
+    font-size: 14px;
+  }
+  .header-row > .tools button {
+    padding-inline: 4px;
+  }
+  .three-ways > div {
+    font-size: 12px;
+  }
+}

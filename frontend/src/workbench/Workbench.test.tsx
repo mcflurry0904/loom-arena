@@ -23,6 +23,7 @@ function mount(mode: string) {
   }))
   for (const [k, v] of Object.entries({
     settings: { slots: ['slot1'], actions: 20 },
+    environment: { gateway: 'nonvirtual', hardware_ready: true, stage: [] },
     library: { runs: [] },
     archive: [],
     exams,

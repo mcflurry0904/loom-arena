@@ -103,6 +103,36 @@ it('native-only mode accepts single points, envelopes, pressure and aliases, and
   Reflect.deleteProperty(document, 'elementFromPoint')
 })
 
+it('scales contact axes uniformly on stretched viewports and drops unreliable ellipses', () => {
+  const hit = vi.fn(() => button)
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: hit })
+  try {
+    const point = { action: 'move', x: 120, y: 30 } as const
+    window.__LOOM_NATIVE_TOUCH__!({
+      screen_px: [innerWidth * 4, innerHeight],
+      events: [
+        { ...point, touchMajor: 12, touchMinor: 10 },
+        { ...point, touch_major: 10, touch_minor: 12 },
+        { ...point, touchMajor: 8, touchMinor: 0 },
+        { ...point, touchMinor: 6 },
+        { ...point, touchMajor: 3, touchMinor: Infinity },
+        { ...point, screen_px: [0, innerHeight] },
+      ],
+    })
+    expect(hit).toHaveBeenCalledWith(30, 30)
+    expect(rows).toHaveLength(5)
+    for (const sample of rows.slice(0, 2)) {
+      expect(sample).toMatchObject({ x_px: 30, y_px: 30, touch_major: 6, touch_minor: 5 })
+    }
+    for (const sample of rows.slice(2) as Point[]) {
+      expect(sample.touch_major).toBeUndefined()
+      expect(sample.touch_minor).toBeUndefined()
+    }
+  } finally {
+    Reflect.deleteProperty(document, 'elementFromPoint')
+  }
+})
+
 const drag = (timestamps: number[], distance = 70): Batch['touch_points'] =>
   timestamps.map((ts_ms, i) => ({
     action: i === 0 ? 'down' : i === timestamps.length - 1 ? 'up' : 'move',

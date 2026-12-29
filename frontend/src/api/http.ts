@@ -7,6 +7,7 @@ export async function request<T>(url: string, options: RequestInit = {}): Promis
     const detail = data && typeof data === 'object' && 'detail' in data ? data.detail : null
     if (typeof detail === 'string' && /[\u4e00-\u9fff]/.test(detail)) throw Error(detail)
     const reasons: Record<number, string> = {
+      400: '请求参数有误，请核对考卷、地址和输入内容。',
       403: '请在考场电脑上用 127.0.0.1 打开控制台。',
       404: '未找到记录，请刷新考卷档案。',
       409: '当前状态不允许该操作，请检查手机和考试状态。',

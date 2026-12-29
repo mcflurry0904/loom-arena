@@ -1,24 +1,19 @@
 {
-  "_Slots-ytCq3Kgd.js": {
-    "file": "assets/Slots-ytCq3Kgd.js",
-    "name": "Slots",
-    "imports": [
-      "_react-DECisQQf.js",
-      "_primitives-Bt0BJ3xZ.js",
-      "_index-DjQTK2tl.js"
-    ]
-  },
   "_dom-Dh8Fu-tR.js": {
     "file": "assets/dom-Dh8Fu-tR.js",
     "name": "dom"
   },
-  "_index-DjQTK2tl.js": {
-    "file": "assets/index-DjQTK2tl.js",
+  "_index-CW8x6cL0.css": {
+    "file": "assets/index-CW8x6cL0.css",
+    "src": "_index-CW8x6cL0.css"
+  },
+  "_index-Cl05YLK0.js": {
+    "file": "assets/index-Cl05YLK0.js",
     "name": "index",
     "imports": [
       "_modulepreload-polyfill-B5Qt9EMX.js",
       "_react-DECisQQf.js",
-      "_primitives-Bt0BJ3xZ.js"
+      "_primitives-BhFUP976.js"
     ],
     "dynamicImports": [
       "src/archive/Archive.tsx",
@@ -26,32 +21,28 @@
       "src/archive/Compare.tsx",
       "src/insights/Lessons.tsx",
       "src/insights/Report.tsx",
-      "src/session/PhoneDesk.tsx",
+      "src/workbench/Pair.tsx",
       "src/session/Live.tsx"
     ],
     "css": [
-      "assets/index-IJ7Vc94C.css"
+      "assets/index-CW8x6cL0.css"
     ]
   },
-  "_index-IJ7Vc94C.css": {
-    "file": "assets/index-IJ7Vc94C.css",
-    "src": "_index-IJ7Vc94C.css"
-  },
-  "_insights-CfjeGI2G.js": {
-    "file": "assets/insights-CfjeGI2G.js",
+  "_insights-CrQkKCG3.js": {
+    "file": "assets/insights-CrQkKCG3.js",
     "name": "insights",
     "imports": [
       "_react-DECisQQf.js",
-      "_primitives-Bt0BJ3xZ.js",
-      "_index-DjQTK2tl.js"
+      "_primitives-BhFUP976.js",
+      "_index-Cl05YLK0.js"
     ],
     "css": [
-      "assets/insights-Djn_NSwq.css"
+      "assets/insights-D91FWCxu.css"
     ]
   },
-  "_insights-Djn_NSwq.css": {
-    "file": "assets/insights-Djn_NSwq.css",
-    "src": "_insights-Djn_NSwq.css"
+  "_insights-D91FWCxu.css": {
+    "file": "assets/insights-D91FWCxu.css",
+    "src": "_insights-D91FWCxu.css"
   },
   "_interference-m1HhuCc8.js": {
     "file": "assets/interference-m1HhuCc8.js",
@@ -78,8 +69,8 @@
     "file": "assets/modulepreload-polyfill-B5Qt9EMX.js",
     "name": "modulepreload-polyfill"
   },
-  "_primitives-Bt0BJ3xZ.js": {
-    "file": "assets/primitives-Bt0BJ3xZ.js",
+  "_primitives-BhFUP976.js": {
+    "file": "assets/primitives-BhFUP976.js",
     "name": "primitives",
     "imports": [
       "_react-DECisQQf.js"
@@ -88,15 +79,6 @@
   "_react-DECisQQf.js": {
     "file": "assets/react-DECisQQf.js",
     "name": "react"
-  },
-  "_useBreakpoint-DiZ0HXVe.js": {
-    "file": "assets/useBreakpoint-DiZ0HXVe.js",
-    "name": "useBreakpoint",
-    "imports": [
-      "_react-DECisQQf.js",
-      "_primitives-Bt0BJ3xZ.js",
-      "_index-DjQTK2tl.js"
-    ]
   },
   "cloth/chat.html": {
     "file": "assets/chat-DlxABKUf.js",
@@ -148,7 +130,7 @@
     ]
   },
   "puppet/index.html": {
-    "file": "assets/index-BTzlsFkT.js",
+    "file": "assets/index-CmFeyPrU.js",
     "name": "index",
     "src": "puppet/index.html",
     "isEntry": true,
@@ -162,53 +144,52 @@
     ]
   },
   "src/archive/Archive.tsx": {
-    "file": "assets/Archive-FFSpbUla.js",
+    "file": "assets/Archive-DSVEuIL1.js",
     "name": "Archive",
     "src": "src/archive/Archive.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_index-DjQTK2tl.js",
-      "_primitives-Bt0BJ3xZ.js",
-      "_useBreakpoint-DiZ0HXVe.js",
+      "_index-Cl05YLK0.js",
+      "_primitives-BhFUP976.js",
       "_modulepreload-polyfill-B5Qt9EMX.js"
     ]
   },
   "src/archive/Compare.tsx": {
-    "file": "assets/Compare-BURl2vTb.js",
+    "file": "assets/Compare-Diqr0Kiq.js",
     "name": "Compare",
     "src": "src/archive/Compare.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_index-DjQTK2tl.js",
-      "_primitives-Bt0BJ3xZ.js",
+      "_index-Cl05YLK0.js",
+      "_primitives-BhFUP976.js",
       "_modulepreload-polyfill-B5Qt9EMX.js"
     ]
   },
   "src/insights/Lessons.tsx": {
-    "file": "assets/Lessons-Fc-gKzqf.js",
+    "file": "assets/Lessons-T46w7JRj.js",
     "name": "Lessons",
     "src": "src/insights/Lessons.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_insights-CfjeGI2G.js",
-      "_index-DjQTK2tl.js",
-      "_primitives-Bt0BJ3xZ.js",
+      "_insights-CrQkKCG3.js",
+      "_index-Cl05YLK0.js",
+      "_primitives-BhFUP976.js",
       "_modulepreload-polyfill-B5Qt9EMX.js"
     ]
   },
   "src/insights/Report.tsx": {
-    "file": "assets/Report-Dik4rYt5.js",
+    "file": "assets/Report-DMD1bqEd.js",
     "name": "Report",
     "src": "src/insights/Report.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_index-DjQTK2tl.js",
-      "_insights-CfjeGI2G.js",
-      "_primitives-Bt0BJ3xZ.js",
+      "_index-Cl05YLK0.js",
+      "_insights-CrQkKCG3.js",
+      "_primitives-BhFUP976.js",
       "_modulepreload-polyfill-B5Qt9EMX.js"
     ]
   },
@@ -219,30 +200,28 @@
     "isEntry": true
   },
   "src/session/Live.tsx": {
-    "file": "assets/Live-C-Ht_8ck.js",
+    "file": "assets/Live-COxHKL_K.js",
     "name": "Live",
     "src": "src/session/Live.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_index-DjQTK2tl.js",
-      "_Slots-ytCq3Kgd.js",
-      "_primitives-Bt0BJ3xZ.js",
-      "_useBreakpoint-DiZ0HXVe.js",
-      "_modulepreload-polyfill-B5Qt9EMX.js"
+      "_index-Cl05YLK0.js",
+      "_modulepreload-polyfill-B5Qt9EMX.js",
+      "_primitives-BhFUP976.js"
     ]
   },
-  "src/session/PhoneDesk.tsx": {
-    "file": "assets/PhoneDesk-Dvhe0Uaj.js",
-    "name": "PhoneDesk",
-    "src": "src/session/PhoneDesk.tsx",
+  "src/workbench/Pair.tsx": {
+    "file": "assets/Pair-Iw6xjXd4.js",
+    "name": "Pair",
+    "src": "src/workbench/Pair.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_index-DjQTK2tl.js",
-      "_Slots-ytCq3Kgd.js",
-      "_primitives-Bt0BJ3xZ.js",
-      "_modulepreload-polyfill-B5Qt9EMX.js"
+      "_index-Cl05YLK0.js",
+      "src/archive/Compare.tsx",
+      "_modulepreload-polyfill-B5Qt9EMX.js",
+      "_primitives-BhFUP976.js"
     ]
   }
 }

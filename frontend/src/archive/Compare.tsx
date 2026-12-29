@@ -4,10 +4,20 @@ import { DownloadOutlined, SwapOutlined, CopyOutlined } from '@ant-design/icons'
 import { copyText, prefix } from '../api/http'
 import { params, resultPath } from '../api/client'
 import { useArchive, useExams, useLibrary, useStart } from '../api/hooks'
-import { useRoute } from '../navigation'
+import { go, useRoute } from '../navigation'
 import { date, Health, Loading, ref, option } from '../common'
 import { merge, pair, type Row } from './records'
-export function FileView({ url, title }: { url: string; title: string }) {
+
+interface FileProps {
+  url: string
+  title: string
+}
+
+export function FileView(props: FileProps) {
+  return <FileContent key={props.url} {...props} />
+}
+
+function FileContent({ url, title }: FileProps) {
   const [error, setError] = useState('')
   const { message } = App.useApp()
   const [text, setText] = useState('')
@@ -60,6 +70,26 @@ export function FileView({ url, title }: { url: string; title: string }) {
     </>
   )
 }
+
+function MissingPair({ primary, mirror }: { primary: Row; mirror: boolean }) {
+  const exam = primary.entry?.exam_id
+  if (!mirror || !exam)
+    return <Alert type="warning" message="还缺一份可比记录，请再完成一次同类考试。" />
+  const needMachine = primary.kind === 'human_mirror'
+  function prepare() {
+    if (needMachine && exam === 'puppet_human_mirror')
+      go('guide', { task: 'pk', human: primary.id })
+    else go('physical', { exam, mode: needMachine ? 'offline_replay' : 'human_mirror' })
+  }
+  return (
+    <Alert
+      type="warning"
+      message={needMachine ? '还缺一份同题的机器体能卷。' : '还缺一份同题的人手记录。'}
+      action={<Button onClick={prepare}>{needMachine ? '让机器做这套题' : '用手做这套题'}</Button>}
+    />
+  )
+}
+
 export default function Compare() {
   const { args, view } = useRoute()
   const library = useLibrary(),
@@ -78,13 +108,19 @@ export default function Compare() {
   if (file) return <FileView url={file} title="同卷对照" />
   const all = merge(library.data, archive.data)
   const analyze = view === 'analyze'
-  const primary =
-    all.find((r) => r.id === (args.get('physical') || args.get('candidate'))) ||
-    all.find((r) => r.kind === (mode === 'diff' || mode === 'mirror' ? 'physical' : 'behavior'))
-  if (!primary) return <Alert message="档案中没有合适的待测卷，请先完成考试。" />
+  const requested = args.get('physical') || args.get('candidate')
+  const primary = requested
+    ? all.find((r) => r.id === requested)
+    : all.find((r) => r.kind === (mode === 'diff' || mode === 'mirror' ? 'physical' : 'behavior'))
+  if (!primary || (analyze && primary.kind !== 'behavior'))
+    return <Alert message="档案中没有合适的待测卷，请先完成考试。" />
   const options = all.filter((r) => pair(primary, r) && (!mode || mode === pair(primary, r)))
-  const alt = options.find((r) => r.id === (other || args.get('previous'))) || options[0]
-  const mirror = alt && pair(primary, alt) === 'mirror'
+  const previous = other || args.get('previous')
+  const alt = previous ? options.find((r) => r.id === previous) : options[0]
+  const mirror =
+    primary.kind === 'human_mirror' ||
+    mode === 'mirror' ||
+    (!!alt && pair(primary, alt) === 'mirror')
   const [a, b] =
     (mirror ? primary.kind === 'human_mirror' : swap) && !analyze ? [primary, alt] : [alt, primary]
   const refs = library.data.runs.filter(ref)
@@ -92,16 +128,18 @@ export default function Compare() {
     refs.find((r) => r.run_id === (base || b?.run?.report?.baseline || library.data?.default)) ||
     refs[0]
   const behavior = primary.kind === 'behavior'
+  const disabled = !b || (!analyze && !a) || (behavior && !baseline)
   const run = () => {
-    if (behavior && baseline)
+    if (disabled) return
+    if (behavior && baseline) {
       start.mutate({
         mode: analyze ? 'analyze' : 'diff',
         baseline: baseline.run_id,
         candidate: b.id,
-        previous: analyze ? undefined : a.id,
+        previous: analyze ? undefined : a?.id,
         exam_id: policy,
       })
-    else setFile(resultPath(b.id) + params({ [mirror ? 'human' : 'previous']: a.id }))
+    } else if (a) setFile(resultPath(b.id) + params({ [mirror ? 'human' : 'previous']: a.id }))
   }
   function row(r: Row | undefined, label: string) {
     return (
@@ -145,9 +183,13 @@ export default function Compare() {
         )}
         {row(b, analyze ? '待测卷' : mirror ? '机器' : '改动后')}
       </div>
-      {!analyze && !alt && (
-        <Alert type="warning" message="还缺一份可比记录，请再完成一次同类考试。" />
-      )}
+      {!analyze &&
+        !alt &&
+        (options.length ? (
+          <Alert type="warning" message="原先选择的记录已不可用，请重新选择。" />
+        ) : (
+          <MissingPair primary={primary} mirror={mirror} />
+        ))}
       {behavior && (
         <>
           <label className="field">
@@ -177,12 +219,7 @@ export default function Compare() {
           <p>重新阅卷将更新该参考卷组合的报告。分数越低，整体偏差越小。</p>
         </>
       )}
-      <Button
-        type="primary"
-        disabled={(!alt && !analyze) || (behavior && !baseline)}
-        loading={start.isPending}
-        onClick={run}
-      >
+      <Button type="primary" disabled={disabled} loading={start.isPending} onClick={run}>
         {analyze ? '生成报告' : mirror ? '生成机手对照' : '开始对比'}
       </Button>
     </div>

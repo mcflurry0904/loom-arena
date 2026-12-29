@@ -144,15 +144,26 @@ function Plot({ action, resolution }: { action: Action; resolution: Point }) {
             strokeWidth={lineWidth}
           />
         )}
-        {strokes.map((s, i) => (
-          <polyline
-            key={i}
-            points={s.map((p) => [p.x_px, p.y_px]).join(' ')}
-            stroke="#047857"
-            strokeWidth={lineWidth}
-            fill="none"
-          />
-        ))}
+        {strokes.map((s, i) => {
+          const first = s[0]
+          const last = s.at(-1)
+          if (!first || !last) return null
+          return (
+            <g key={i} stroke="#047857" strokeWidth={lineWidth} fill="none">
+              <polyline
+                points={s.map((p) => [p.x_px, p.y_px]).join(' ')}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+              <circle cx={first.x_px} cy={first.y_px} r={r * 0.5} fill="#047857">
+                <title>第 {i + 1} 笔起点</title>
+              </circle>
+              <circle cx={last.x_px} cy={last.y_px} r={r * 0.85}>
+                <title>第 {i + 1} 笔终点</title>
+              </circle>
+            </g>
+          )
+        })}
         {point && (
           <circle
             cx={point.x_px}
@@ -168,7 +179,7 @@ function Plot({ action, resolution }: { action: Action; resolution: Point }) {
         <div className="ins-legends">
           <span>＋ 意图</span>
           <span>○ 规划</span>
-          <span>● 实测</span>
+          <span>● 实测起点 ○ 终点</span>
         </div>
         <p>
           落点误差 <code>{format(action.metrics.error_px)} px</code> 规划偏移{' '}
@@ -217,6 +228,7 @@ export function Trajectory({ report }: { report: Physical }) {
     visible.find((a) => a.l1_intent.start_px) ??
     visible[0]
   if (!chosen) return null
+  const resolution = report.slots?.[chosen.l1_intent.phone_id]?.screen_resolution
   return (
     <section className="ins-panel">
       <div className="ins-line">
@@ -244,11 +256,16 @@ export function Trajectory({ report }: { report: Physical }) {
           />
         </div>
       </div>
-      <Plot
-        key={chosen.trace_id}
-        action={chosen}
-        resolution={report.slots[chosen.l1_intent.phone_id].screen_resolution}
-      />
+      {Array.isArray(resolution) &&
+      resolution.length === 2 &&
+      resolution.every((n) => Number.isFinite(n) && n > 0) ? (
+        <Plot key={chosen.trace_id} action={chosen} resolution={resolution} />
+      ) : (
+        <p className="ins-warn">
+          旧报告缺少槽位 <code>{chosen.l1_intent.phone_id}</code> 的屏幕尺寸，无法还原轨迹。
+          落点误差 <code>{format(chosen.metrics.error_px)} px</code>。
+        </p>
+      )}
     </section>
   )
 }

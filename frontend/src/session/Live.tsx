@@ -3,7 +3,7 @@ import { Alert, Button, Progress, Steps } from 'antd'
 import { useAction, useJob, useSettings } from '../api/hooks'
 import { client } from '../api/client'
 import type { Job, Feedback } from '../api/types'
-import { go, useRoute } from '../navigation'
+import { go, useRoute, useDeskRoute } from '../navigation'
 import { total, Loading } from '../common'
 import { Slots } from './Slots'
 export function metrics(job: Job, slotCount: number) {
@@ -44,8 +44,17 @@ export default function Live({ id }: { id: string }) {
   const cfg = useSettings().data
   const stop = useAction(() => client.stop(id))
   const { section: from } = useRoute()
+  const setup = useDeskRoute()
+  const pk = setup.view === 'guide' && setup.args.get('task') === 'pk'
+  const human = setup.args.get('human') || undefined
   useEffect(() => {
     if (job?.id !== id || job.phase !== 'done') return
+    if (pk && job.run_id && job.mode === 'physical' && job.exam === 'puppet_human_mirror') {
+      if (job.execution === 'human_mirror') go('guide', { task: 'pk', human: job.run_id }, true)
+      else if (human) go('pair', { rid: job.run_id, human }, true)
+      else go('result', { rid: job.run_id, from }, true)
+      return
+    }
     if (job.run_id) go('result', { rid: job.run_id, from }, true)
     else
       go(
@@ -53,7 +62,7 @@ export default function Live({ id }: { id: string }) {
         { candidate: job.candidate, previous: job.previous, baseline: job.baseline, from },
         true,
       )
-  }, [from, id, job])
+  }, [from, id, job, pk, human])
   if (error || !job || !cfg) return <Loading error={error} />
   if (job.id !== id)
     return isFetching ? (

@@ -7,13 +7,91 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import uvicorn
-from playwright.sync_api import BrowserContext, expect, sync_playwright
+from playwright.sync_api import BrowserContext, Page, expect, sync_playwright
 
 from loom_arena.config import load_config
 from loom_arena.server import create_app
 from loom_arena.storage import SessionStore
 
 OUT = Path("output/playwright")
+
+
+def fits(page: Page, selector: str = "html") -> None:
+    """检查页面和抽屉内容，不把可横向滚动的公式误当作页面溢出。"""
+    element = page.locator(selector)
+    expect(element).to_be_visible()
+    assert element.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), (page.url, selector)
+
+
+def check_hardware_indicator(context: BrowserContext, url: str) -> None:
+    """只模拟就绪状态，不接入或驱动实体网关。"""
+    page = context.new_page()
+    page.route(
+        url + "api/v1/console/environment",
+        lambda route: route.fulfill(
+            json={"stage": [], "gateway": "nonvirtual", "hardware_ready": True}
+        ),
+    )
+    page.goto(url)
+    expect(page.locator("#environment .dot.connected")).to_be_visible()
+    page.locator("#environment").click()
+    expect(page.locator(".env")).to_contain_text("实体机柜空闲")
+    page.close()
+
+
+def check_partial_baseline(page: Page, rid: str) -> None:
+    """只有一次点击的卷子须先确认缺项，切换自由选卷后可以回到检查步骤。"""
+    page.get_by_text("任务引导", exact=True).click()
+    page.locator("[data-task=test]").click()
+    page.get_by_text("操作像不像人", exact=True).click()
+    expect(page.locator(".sample-check")).to_contain_text("还差 20 条")
+    proceed = page.get_by_role("button", name="下一步，检查环境")
+    expect(proceed).to_be_disabled()
+    page.get_by_role("checkbox", name="先测已有项目").check()
+    proceed.click()
+    expect(page.locator(".workflow")).to_contain_text("请在本机启动 3D 舞台")
+    expect(page.locator("#behavior-start")).to_be_disabled()
+    current = page.url
+    assert rid in current
+    page.get_by_text("自由选卷", exact=True).click()
+    expect(page.locator("[data-exam]")).to_have_count(6)
+    page.get_by_text("任务引导", exact=True).click()
+    expect(page).to_have_url(current)
+    expect(page.locator("#behavior-start")).to_be_disabled()
+    page.get_by_text("自由选卷", exact=True).click()
+
+
+def check_formulas(page: Page, url: str) -> None:
+    """两个指标同时展开、关闭再打开，只请求一次教材，每项只展示本节。"""
+    requests = []
+
+    def count(request):
+        if request.url == url + "api/v1/console/lessons":
+            requests.append(request)
+
+    page.on("request", count)
+    report = page.locator(".ins-report")
+    report.get_by_role("button", name="了解溯源等级").hover()
+    expect(page.locator(".definition:visible")).to_contain_text("实战级")
+    report.get_by_text("总分怎么算", exact=True).click()
+    total = report.locator("details").filter(has_text="总分怎么算")
+    total.get_by_text("看公式和例子").click()
+    expect(total.locator(".ins-formula math")).to_be_visible()
+    report.get_by_text("多机配合", exact=True).click()
+    row = report.locator(".ins-row").filter(has_text="多机互斥")
+    row.locator(".ins-metric").click()
+    row.get_by_text("看公式和例子").click()
+    expect(row.locator(".ins-formula math")).to_be_visible()
+    expect(report.locator(".ins-formula math")).to_have_count(2)
+    expect(report.locator("iframe")).to_have_count(0)
+    row.get_by_text("收起原理").click()
+    row.get_by_text("看公式和例子").click()
+    expect(row.locator(".ins-formula math")).to_be_visible()
+    page.remove_listener("request", count)
+    assert len(requests) == 1, len(requests)
+    page.set_viewport_size({"width": 390, "height": 844})
+    fits(page, ".ins-report")
+    page.set_viewport_size({"width": 1280, "height": 720})
 
 
 def check_progress(context: BrowserContext, url: str, slot_count: int) -> None:
@@ -77,6 +155,7 @@ def check(url: str, slot_count: int) -> None:
         expect.set_options(timeout=15000)
         context.set_default_timeout(20000)
         check_progress(context, url, slot_count)
+        check_hardware_indicator(context, url)
         page = context.new_page()
         page.goto(url)
 
@@ -87,6 +166,24 @@ def check(url: str, slot_count: int) -> None:
             page.locator(".ant-drawer-close").click()
             expect(page.get_by_role("dialog")).to_have_count(0)
 
+        expect(page.locator("[data-task]")).to_have_count(4)
+        expect(page.locator("[data-exam]")).to_have_count(0)
+        page.set_viewport_size({"width": 360, "height": 800})
+        fits(page)
+        page.get_by_role("button", name="考场说明书").click()
+        guide = page.get_by_role("dialog")
+        expect(guide).to_contain_text("只有电脑")
+        expect(guide).to_contain_text("有实体机架")
+        guide.get_by_label("搜索术语").fill("Weaver")
+        expect(guide.get_by_role("heading", name="Weaver 旁路直采")).to_be_visible()
+        expect(guide).to_contain_text("考场只读")
+        expect(guide.get_by_role("heading", name="人手同卷")).to_have_count(0)
+        fits(page, ".manual-content")
+        close()
+        page.set_viewport_size({"width": 1280, "height": 720})
+        click("自由选卷")
+        expect(page.locator("[data-exam]")).to_have_count(6)
+        expect(page.locator("#environment .dot.connected")).to_have_count(0)
         click("录真人标准卷")
         page.locator("[aria-label=录制备注]").fill("浏览器验收")
         click("创建录制链接")
@@ -97,10 +194,13 @@ def check(url: str, slot_count: int) -> None:
         phone.set_viewport_size({"width": 390, "height": 844})
         phone.wait_for_url(url + "mobile?run_id=*")
         expect(phone.locator("#rounds")).to_have_text("5/5 轮")
+        expect(page.locator("#environment .dot.connected")).to_be_visible()
+        fits(phone)
         phone.locator("#cloth").click()
         phone.wait_for_url(url + "cloth/?*")
         rid = phone.locator('[name="run_id"]').input_value()
         assert rid.startswith("run_")
+        fits(phone)
         phone.get_by_text("探索卡片").click()
         expect(phone.locator("[data-recorder][data-session-id]")).to_have_attribute(
             "data-run-id", rid
@@ -108,6 +208,7 @@ def check(url: str, slot_count: int) -> None:
         expect(page.locator("#live")).to_contain_text("正在录制")
         phone.locator("#checklist summary").click()
         expect(phone.locator("#checklist ul")).to_be_visible()
+        fits(phone)
         phone.locator("#checklist summary").click()
         phone.locator("#btn_like").click()
         expect(page.locator("#live")).to_contain_text("1 次动作")
@@ -122,14 +223,16 @@ def check(url: str, slot_count: int) -> None:
         expect(page.locator(".env")).to_contain_text("浏览器验收")
         expect(page.locator(".env")).to_contain_text("未连接")
         page.locator("#environment").click()
+        check_partial_baseline(page, rid)
         click("仿人考")
-        page.locator('.ant-select:has(#capture-mode) .ant-select-selector').click()
+        page.locator(".ant-select:has(#capture-mode) .ant-select-selector").click()
         click("离线模拟")
         page.locator("#actions").fill("16")
         page.locator("#run-name").fill("第一次模拟")
         page.locator("#behavior-start").click()
         expect(page.locator(".ins-report h2").first).to_contain_text("第一次模拟", timeout=90000)
         expect(page.locator(".ins-report")).to_contain_text("还差 20 条")
+        check_formulas(page, url)
         click("复制诊断摘要")
         expect(page.get_by_text("已复制到剪贴板")).to_be_visible()
         assert "暴露风险分" in page.evaluate("navigator.clipboard.readText()")
@@ -171,12 +274,19 @@ def check(url: str, slot_count: int) -> None:
         value = slider.get_attribute("aria-valuenow")
         slider.press("ArrowRight")
         expect(slider).not_to_have_attribute("aria-valuenow", value)
+        page.locator("#environment").click()
+        page.locator(".env").get_by_text("继续补录", exact=True).click()
+        expect(page.locator("#live")).to_contain_text("1 次动作")
+        assert rid in page.url
+        close()
+        expect(page).to_have_url(url + "#lessons")
+        expect(frame.locator("section").last).to_be_visible()
         click("考试工作台")
         expect(page.locator(".recent-row")).to_have_count(4)
         page.screenshot(path=OUT / "arena-desktop.png", full_page=True)
         page.set_viewport_size({"width": 390, "height": 844})
         page.screenshot(path=OUT / "arena-mobile.png", full_page=True)
-        assert page.locator("body").evaluate("el=>el.scrollWidth <= innerWidth")
+        fits(page)
         click("考卷档案")
         page.get_by_role("button", name="管理 第一次模拟").click()
         click("修改备注名")
@@ -211,5 +321,6 @@ if __name__ == "__main__":
             worker.join(timeout=30)
             assert not worker.is_alive(), "测试服务未正常退出"
     print(
-        "通过：考试进度、录制、计数、设默认、模拟考试、摘要、下载、对比、公式、改名、删除、窄屏和离线资源。"
+        "通过任务引导、术语速查、环境灯、补录返回、录制与进度、模拟考试、摘要、下载、对比、"
+        "公式按需加载、改名、删除、窄屏和离线资源检查。"
     )

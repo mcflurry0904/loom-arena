@@ -112,4 +112,25 @@ describe('precision target capture', () => {
     vi.advanceTimersByTime(50)
     expect(dispatched).toHaveLength(3)
   })
+
+  it('maps native screen and pointer coordinates to the same offset canvas origin', () => {
+    vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(2.5, 7, 400, 720))
+    pointer('down', 1)
+    pointer('up', 3)
+    window.__LOOM_NATIVE_TOUCH__!({
+      screen_px: [innerWidth * 4, innerHeight],
+      events: [
+        { action: 'down', x: 48, y: 42, touch_major: 12, touch_minor: 8 },
+        { action: 'up', x: 48, y: 42 },
+      ],
+    })
+    const [browser, native] = dispatched
+    expect(browser[0]).toMatchObject({ x_px: 9.5, y_px: 35 })
+    expect(native[0]).toMatchObject({
+      x_px: browser[0].x_px,
+      y_px: browser[0].y_px,
+      touch_major: 6,
+      touch_minor: 4,
+    })
+  })
 })

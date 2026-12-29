@@ -1,22 +1,23 @@
-"""端到端验收统一考场。仅访问本机临时端口，结果与用户数据库隔离。"""
+"""在独立临时库启动 loom-arena serve，验收实际发布页面和整条任务引导。"""
 
 import io
 import json
 import math
+import os
 import re
 import socket
-import threading
+import subprocess
+import tempfile
 import time
 from contextlib import ExitStack
 from pathlib import Path
 
-import uvicorn
+import httpx
+import yaml
 import zxingcpp
 from PIL import Image
 from playwright.sync_api import Page, expect, sync_playwright
 
-from loom_arena.config import load_config
-from loom_arena.server import create_app
 from loom_arena.storage import SessionStore
 
 OUT = Path("output/playwright/unified").resolve()
@@ -55,6 +56,7 @@ def draw(phone: Page, start, end, ms: int, steps: int = 20) -> None:
 
 
 def run_paper(page: Page) -> None:
+    page.get_by_text("自由选卷", exact=True).click()
     page.get_by_text("体能考", exact=True).first.click()
     expect(page.locator("[data-exam]")).to_have_count(6)
     page.locator("[data-exam=puppet_human_mirror]").click()
@@ -67,7 +69,7 @@ def run_paper(page: Page) -> None:
 
 
 def mirror(page: Page, phone: Page, db: SessionStore) -> Path:
-    page.locator("[data-remote=puppet]").click()
+    page.get_by_text("切换到靶纸", exact=True).click()
     expect(phone.locator("#state")).to_have_text("靶纸已就绪")
     phone.evaluate("""() => {
         window.flashes = [];
@@ -76,11 +78,7 @@ def mirror(page: Page, phone: Page, db: SessionStore) -> Path:
             if (!f.hidden) window.flashes.push([f.textContent, getComputedStyle(f).animationName]);
         }).observe(f, {childList:true});
     }""")
-    page.get_by_role("button", name="前往人手同卷挑战").click()
-    expect(page.locator("[data-exam=puppet_human_mirror]")).to_have_attribute(
-        "aria-pressed", "true"
-    )
-    expect(page.locator(".settings")).to_contain_text("人手同卷挑战")
+    expect(page.locator(".workflow")).to_contain_text("靶纸已就绪")
     page.locator("#physical-start").click()
     tick = time.monotonic()
     for step in range(1, 21):
@@ -98,19 +96,28 @@ def mirror(page: Page, phone: Page, db: SessionStore) -> Path:
     expect(phone.locator("#state")).to_have_text("本次考试已结束")
     flashes = phone.evaluate("window.flashes")
     assert len(flashes) == 20 and all("偏差" in s and a == "flash" for s, a in flashes), flashes
-    expect(page.get_by_role("dialog")).to_contain_text("逐笔回看")
-    page.get_by_text("原始报告", exact=True).click()
-    expect(page.frame_locator("#paper").locator("main")).to_be_visible()
+    expect(page.locator(".workflow")).to_contain_text("轮到机器了")
+    expect(page.locator(".workflow")).to_contain_text("离线快速体验")
     (row,) = (r for r in db.exam_library() if r["kind"] == "human_mirror")
     report = db.exam_result(row["run_id"])
     assert len(report.actions) == 22 and all(a.main for a in report.actions)
+    page.get_by_text("模拟机器做同一套题").click()
+    expect(page.locator(".duel button")).to_have_count(20)
+    page.screenshot(path=OUT / "paired.png")
+    page.locator(".duel button").last.click()
+    expect(page.locator(".duel")).to_contain_text("第 20 题")
+    expect(page.locator(".duel polyline")).to_have_count(2)
+    page.get_by_text("查看完整对照与下载").click()
+    expect(page.frame_locator(".full-frame").locator("main")).to_contain_text("配对数")
     close_drawer(page)
+    nav(page, "home")
     print(f"镜像 20 题，22 笔，20 次动画反馈，{time.monotonic() - tick:.1f} 秒")
     return OUT / row["run_id"] / "physical_report.html"
 
 
 def cloth(page: Page, phone: Page, url: str) -> None:
-    page.get_by_role("button", name="录真人标准卷").click()
+    page.locator("[data-task=record]").click()
+    page.get_by_label("录制备注").fill("自然样本")
     page.locator("[data-remote=swipe]").click()
     phone.wait_for_url("**/cloth/swipe*")
     rec = phone.locator("[data-recorder][data-session-id]")
@@ -127,6 +134,7 @@ def cloth(page: Page, phone: Page, url: str) -> None:
     expect(phone.locator("[data-check=swipes].done")).to_have_count(1)
     expect(phone.locator("[data-check=cards].done")).to_have_count(1)
     expect(page.locator("#live")).to_contain_text("已达到 ML 数量要求")
+    page.screenshot(path=OUT / "recording.png")
     page.locator("[data-remote=chat]").click()
     phone.wait_for_url("**/cloth/chat*")
     rec.wait_for()
@@ -144,9 +152,15 @@ def cloth(page: Page, phone: Page, url: str) -> None:
     phone.get_by_text("结束并保存").click()
     expect(page.locator("#live")).to_contain_text("手机已保存")
     page.get_by_role("button", name="保存并设为默认标准卷").click()
-    expect(page.get_by_role("dialog")).to_have_count(0)
-    page.get_by_text("仿人考", exact=True).click()
-    expect(page.locator("[data-exam]")).to_have_count(3)
+    page.get_by_text("拿这份标准卷去考考机器").click()
+    expect(page.locator(".workflow")).to_contain_text("自然样本")
+    page.get_by_text("下一步，检查环境").click()
+    expect(page.locator("#behavior-start")).to_be_disabled()
+    expect(page.locator(".workflow")).to_contain_text("请在本机启动 3D 舞台")
+    page.set_viewport_size({"width": 360, "height": 800})
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.screenshot(path=OUT / "check-stage.png", full_page=True)
+    page.set_viewport_size({"width": 1440, "height": 920})
     select_mode(page, "#capture-mode", "离线模拟")
     page.locator("#actions").fill("16")
     page.locator("#run-name").fill("浏览器离线样本")
@@ -155,6 +169,8 @@ def cloth(page: Page, phone: Page, url: str) -> None:
     page.get_by_text("原始报告", exact=True).click()
     expect(page.frame_locator("#paper").locator("h1")).to_have_text("浏览器离线样本")
     close_drawer(page)
+    expect(page.locator("#run-name")).to_have_value("浏览器离线样本")
+    nav(page, "home")
     print("清单四项达标，已录制并用此卷生成行为报告")
 
 
@@ -196,13 +212,18 @@ def download(page: Page, mode: str, marker: str, filename: str) -> Path:
 def exercise(page: Page, phone: Page, db: SessionStore, url: str) -> None:
     page.goto(url)
     expect(page.locator("nav a")).to_have_count(3)
-    expect(page.locator("[data-exam]")).to_have_count(6)
+    expect(page.locator("[data-task]")).to_have_count(4)
+    expect(page.locator("[data-exam]")).to_have_count(0)
+    for width in (320, 390, 768, 1024, 1440):
+        page.set_viewport_size({"width": width, "height": 920})
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), width
     page.screenshot(path=OUT / "home.png", full_page=True)
     nav(page, "lessons")
     expect(page.frame_locator("#lessons-paper").locator("math")).to_have_count(14)
     nav(page, "home")
     # 在模拟手势入库前执行，避免将自动化脚本的指针数据误当成真人留出样本。
-    page.locator("#self-audit").click()
+    page.locator("[data-task=try]").click()
+    page.get_by_text("检查考官准不准", exact=True).click()
     audit = page.locator(".ins-report")
     for text in ["捕获 8/8", "正常通过 2/2", "误报 0", "合成留出"]:
         expect(audit).to_contain_text(text)
@@ -212,8 +233,9 @@ def exercise(page: Page, phone: Page, db: SessionStore, url: str) -> None:
     expect(audit).to_contain_text("捕获（8）")
     print("考官自检", audit.get_by_text(re.compile(r"捕获 8/8")).inner_text())
     close_drawer(page)
-    page.locator("#phones").click()
-    qr = page.locator("#qr")
+    nav(page, "home")
+    page.locator("[data-task=pk]").click()
+    qr = page.locator(".workflow .qr")
     qr.evaluate("el => el.decode()")
     expect(qr).to_be_in_viewport(ratio=1)
     code = zxingcpp.read_barcode(Image.open(io.BytesIO(qr.screenshot(path=OUT / "qr.png"))))
@@ -226,9 +248,25 @@ def exercise(page: Page, phone: Page, db: SessionStore, url: str) -> None:
     phone.screenshot(path=OUT / "mobile.png")
     report = mirror(page, phone, db)
     cloth(page, phone, url)
-    for _ in range(2):
-        run_paper(page)
+    run_paper(page)
+    nav(page, "home")
+    page.locator("[data-task=test]").click()
+    page.get_by_text("硬件准不准", exact=True).click()
+    page.get_by_text("下一步，检查环境").click()
+    expect(page.locator("#physical-start")).to_be_disabled()
+    select_mode(page, "#physical-mode", "离线快速体验")
+    page.locator("#physical-start").click()
+    expect(page.locator(".ins-report")).to_contain_text("逐笔回看")
+    page.get_by_text("调整后重考").click()
+    page.locator("#physical-start").click()
+    page.get_by_text("和上一次对比").click()
+    page.get_by_role("button", name="开始对比").click()
+    expect(page.frame_locator(".full-frame").locator("main")).to_contain_text("改善")
+    close_drawer(page)
     nav(page, "library")
+    for entry in db.exam_library():
+        if entry["exam_id"] == "quick_check":
+            delete_entry(page, entry["run_id"])
     expect(page.locator("tr[data-row-key]")).to_have_count(6)
     for entry in db.exam_library():
         expect(page.locator(f'tr[data-row-key="{entry["run_id"]}"]')).to_be_visible()
@@ -238,6 +276,12 @@ def exercise(page: Page, phone: Page, db: SessionStore, url: str) -> None:
         download(page, "mirror", "配对数", "mirror.html"),
         download(page, "joint", "综合联考总成绩单", "joint_scorecard.html"),
     ]
+    for entry in db.exam_library():
+        delete_entry(page, entry["run_id"])
+    assert db.exam_library() == []
+    assert db.db.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+    assert not db.db.execute("PRAGMA foreign_key_check").fetchall()
+    print("体能、人手、自检删除通过，数据库完整，外键无错误")
     page.close()
     phone.close()
     for path in paths:
@@ -248,6 +292,14 @@ def exercise(page: Page, phone: Page, db: SessionStore, url: str) -> None:
             expect(offline.locator("svg")).to_have_count(6)
         print(path.name, offline.locator("h1").inner_text())
         offline.close()
+
+
+def delete_entry(page: Page, rid: str) -> None:
+    row = page.locator(f'tr[data-row-key="{rid}"]')
+    row.get_by_role("button", name=re.compile("^管理")).click()
+    page.get_by_text("删除考卷", exact=True).click()
+    page.get_by_text("确认删除", exact=True).click()
+    expect(row).to_have_count(0)
 
 
 def check(db: SessionStore, url: str) -> None:
@@ -291,24 +343,61 @@ def check(db: SessionStore, url: str) -> None:
 
 if __name__ == "__main__":
     OUT.mkdir(parents=True, exist_ok=True)
-    cfg = load_config()
-    cfg.arena.host = "127.0.0.1"
-    cfg.arena.artifacts_dir = OUT
-    cfg.gateway.base_url = cfg.virtual_stage.http_base_url = "http://127.0.0.1:1"
-    cfg.cloth.interference.enabled = False
-    with SessionStore(":memory:") as db, socket.socket() as sock:
+    with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
-        cfg.arena.port = sock.getsockname()[1]
-        server = uvicorn.Server(uvicorn.Config(create_app(cfg, db), log_level="error"))
-        worker = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-        worker.start()
+        port = sock.getsockname()[1]
+    url = f"http://127.0.0.1:{port}/"
+    with tempfile.TemporaryDirectory(dir=OUT) as directory:
+        path = Path(directory) / "arena.yaml"
+        database = path.with_suffix(".sqlite3")
+        path.write_text(
+            yaml.safe_dump(
+                {
+                    "base_config": str(Path("config/arena.yaml").resolve()),
+                    "arena": {
+                        "host": "127.0.0.1",
+                        "port": port,
+                        "db_path": str(database),
+                        "artifacts_dir": str(OUT),
+                    },
+                    "gateway": {"base_url": "http://127.0.0.1:1"},
+                    "virtual_stage": {"http_base_url": "http://127.0.0.1:1"},
+                    "cloth": {"interference": {"enabled": False}},
+                }
+            ),
+            encoding="utf8",
+        )
+        server = subprocess.Popen(
+            ["loom-arena", "serve", "--config", str(path)],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         try:
             deadline = time.monotonic() + 30
-            while not server.started:
-                assert worker.is_alive() and time.monotonic() < deadline
+            while True:
+                assert server.poll() is None and time.monotonic() < deadline
+                try:
+                    if httpx.get(url + "health", trust_env=False).is_success:
+                        break
+                except httpx.HTTPError:
+                    pass
                 time.sleep(0.05)
-            check(db, f"http://127.0.0.1:{cfg.arena.port}/")
+            with SessionStore(database) as db:
+                check(db, url)
         finally:
-            server.should_exit = True
-            worker.join(timeout=30)
-            assert not worker.is_alive()
+            if server.poll() is None:
+                if os.name == "nt":
+                    # The CLI shim sometimes exits before taskkill reaches the
+                    # parent. Verify both the process and the listener below.
+                    subprocess.run(
+                        ["taskkill", "/T", "/F", "/PID", str(server.pid)],
+                        check=False,
+                        capture_output=True,
+                        timeout=20,
+                    )
+                else:
+                    server.terminate()
+            server.wait(timeout=20)
+            with socket.socket() as probe:
+                probe.settimeout(2)
+                assert probe.connect_ex(("127.0.0.1", port)) != 0, "测试服务仍在监听"
