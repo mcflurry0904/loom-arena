@@ -13,6 +13,21 @@
 | 报告分项反常 | `engine/features.py` 以及三份 `layer*.py`，先核对单位、设备、时钟和样本数 | `test_layer*.py` 和对应的 `test_*_hardening.py` |
 | 总分或解释变了 | `engine/analyzer.py`、`baseline.py`、`scorer.py`。查有效权重和贡献之和 | `test_scorer_and_adversarial_proof.py`、`test_console.py` |
 | 控制台、图表或公式错位 | `console.py`、`console_web/`、`report/`。网页和离线报告共用排版 | `test_console.py`、`test_report_and_diff.py`、`scripts/check_console.py` |
+| 考卷缺失、配置或筛选不一致 | `config/exams/{physical,behavioral}/`、`exams/registry.py`、`exam_cli.catalog` | `test_registry.py`、`test_exam_cli.py` |
+| 坐标、时钟、归因异常 | `physical/projection.py`、`physical/clock_sync.py`、`physical/attribution.py` | `test_physical_geometry.py` |
+| 网关拒绝、回执丢失或跨槽串扰 | `physical/gateway_client.py`、`physical/runner.py`、`physical/sources/` | `test_physical_gateway.py`、`test_physical_runner.py` |
+| 门禁或机手配对异常 | `physical/metrics.py`、`physical/mirror_compare.py`、`physical/schemas.py` | `test_physical_metrics.py`、`test_exam_storage.py` |
+| 考官误报、真人留出或专项健康度异常 | `exams/self_audit.py`、`exams/holdout.py`、`engine/health.py`、`ingest/weaver.py` | `test_self_audit.py`、`test_behavioral_health.py` |
+| 手机同步、遥控与真人清单 | `mobile.py`、`mobile_web/`、`cloth_web/` | `test_mobile.py`、`test_server_and_cloth_api.py` |
+| 体能图表、差值、联考与公式 | `physical/report/`、`report/joint.py`、`exams/audit_report.py` | `test_physical_charts.py`、`test_physical_report.py`、`test_joint.py`、`test_lesson_health.py` |
+| 任务状态、考卷库或命令行入口 | `exam_api.py`、`exam_cli.py`、`console_web/physical.js` | `test_exam_api.py`、`test_exam_cli.py`、`scripts/check_unified.py` |
+
+## 从考卷到归档
+
+1. 先用 `loom-arena eval-list` 检查 ID、适用场景与题量。六套体能卷将相对目标展开成每槽动作，同组连点仍是一道题。刷屏、聊天、矩阵三个专项约束场景或突出观察重点，考官自检独立运行。新增卷先覆盖小屏、大屏、单槽和多槽，再核对题组顺序、缺测说明与四种执行方式。
+2. `demo` 生成离线样本，`--replay` 可从旧体能 JSON 的触点重新归因，结果另存并标记内部参考。`human_mirror` 只收人手输入。`virtual` 和 `puppet` 分别连接虚拟驱动和实体驱动，使用生产 `human_default` 与 `include_plan=true`。手机模式由持有 WebSocket 的本机服务发考。网关状态、驱动或抬笔检查失败时中止。受理状态不明时不能自动重发动作或重置设备。
+3. 复核跨仓字段仅查阅相邻项目。投影与指标留在本包，避免引入同级 Python 依赖。保留工作区 `base_config` 与原有端口。变更滑动边界时同时核对生产规划的速度、冷却和连续通电保护。
+4. `storage.py` 在旧库上增量建立 `exam_results` 与 `capture_traces`。保留既有原始会话、参考卷和行为快照。新增字段给旧数据留默认值，用旧库副本做重开、迁移幂等、完整性与外键校验。实战来源需要独立证据，不从卷名或 URL 参数推断。
 
 ## 增加一个指标
 
@@ -21,3 +36,5 @@
 ## 增加一个页面
 
 控制台资源放在 `console_web/`。只用本地静态文件，保持键盘可操作，检查 390 像素和桌面宽度。涉及手机场景识别时同步检查 `cloth_web/layout.json`、页面与虚拟映射的热区。新增管理动作沿用本机接口保护，不能放进手机录制接口。
+
+统一二维码只发往 `/mobile`。手机通过 `/ws/mobile` 完成五轮同步，按槽位收题和上报。遥控、发考、结果读取、删除及配置等管理操作只允许从本机访问。局域网仅开放手机页面、静态资源和采集所需通路。引导题放在 `/puppet/`，真人标准卷 `/cloth/` 只显示可收起的自然动作统计，保持 `swipe.js` 与 `chat.js` 不直接依赖考场 WebSocket。变更协议同步维护[手机采集说明](PROTOCOL_CLOTH_SDK.md)。

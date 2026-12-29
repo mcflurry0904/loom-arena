@@ -3,6 +3,7 @@
 import socket
 import threading
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 import uvicorn
@@ -65,9 +66,11 @@ def check_progress(context: BrowserContext, url: str, slot_count: int) -> None:
 
 def check(url: str, slot_count: int) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
-    with sync_playwright() as pw:
+    with sync_playwright() as pw, ExitStack() as stack:
         browser = pw.chromium.launch(channel="chrome")
+        stack.callback(browser.close)
         context = browser.new_context(permissions=["clipboard-read", "clipboard-write"])
+        stack.callback(context.close)
         external = []
         errors = []
 
@@ -95,17 +98,24 @@ def check(url: str, slot_count: int) -> None:
             click("本机打开录制页")
         phone = popup.value
         phone.set_viewport_size({"width": 390, "height": 844})
-        # 等手机入口的模块把扫码参数填回表单，再模拟点进场景。
-        phone.wait_for_load_state()
+        # 先在统一入口校时，进入标准卷后复用电脑生成的编号。
+        phone.wait_for_url(url + "mobile?run_id=*")
+        expect(phone.locator("#rounds")).to_have_text("5/5 轮")
+        phone.locator("#cloth").click()
+        phone.wait_for_url(url + "cloth/?*")
         rid = phone.locator('[name="run_id"]').input_value()
         assert rid.startswith("run_")
         phone.get_by_text("探索卡片").click()
-        expect(phone.locator("[data-recorder]")).to_have_attribute(
+        expect(phone.locator("[data-recorder][data-session-id]")).to_have_attribute(
             "data-run-id", rid, timeout=15000
         )
         expect(page.locator("#live")).to_contain_text("已连接", timeout=15000)
+        phone.locator("#checklist summary").click()
+        expect(phone.locator("#checklist ul")).to_be_visible()
+        phone.locator("#checklist summary").click()
         phone.locator("#btn_like").click()
         expect(page.locator("#live .big")).to_have_text("1")
+        expect(phone.locator("[data-check=cards]")).to_contain_text("1 / 20")
         phone.get_by_text("结束并保存").click()
         expect(page.locator("#live")).to_contain_text("手机已保存")
         phone.close()
@@ -137,7 +147,8 @@ def check(url: str, slot_count: int) -> None:
         click("开始对比")
         expect(frame.locator("h1")).to_contain_text("→", timeout=60000)
         click("考官公式课")
-        expect(frame.locator("math")).to_have_count(9)
+        expect(frame.locator("math")).to_have_count(14)
+        expect(frame.locator("svg")).to_have_count(5)
         frame.locator("nav a").last.click()
         expect(frame.locator("section").last).to_be_in_viewport()
         click("考场总览")
@@ -157,7 +168,6 @@ def check(url: str, slot_count: int) -> None:
         click("确认删除")
         expect(page.locator("tbody tr")).to_have_count(4)
         assert not errors and not external, (errors, external)
-        browser.close()
 
 
 if __name__ == "__main__":
@@ -180,6 +190,7 @@ if __name__ == "__main__":
         finally:
             server.should_exit = True
             worker.join(timeout=30)
+            assert not worker.is_alive(), "测试服务未正常退出"
     print(
         "通过：考试进度、录制、计数、设默认、模拟考试、摘要、下载、对比、公式、改名、删除、窄屏和离线资源。"
     )

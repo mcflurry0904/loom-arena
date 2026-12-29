@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
+from loom_arena.config import load_config
 from loom_arena.models import now_ms
 from loom_arena.server import create_app
 from loom_arena.storage import SessionStore
@@ -14,11 +15,13 @@ SWITCH = API + "phones/phone_01/switch"
 
 
 @pytest.fixture
-def local():
+def local(tmp_path):
+    cfg = load_config()
+    cfg.arena.artifacts_dir = tmp_path
     with (
         SessionStore(":memory:") as store,
         TestClient(
-            create_app(store=store), base_url="http://127.0.0.1", client=("127.0.0.1", 3210)
+            create_app(cfg, store=store), base_url="http://127.0.0.1", client=("127.0.0.1", 3210)
         ) as c,
     ):
         yield c
@@ -86,7 +89,7 @@ def test_switch(local):
         sync(invalid, bad=True)
 
 
-def test_mirror(local):
+def test_mirror(local, tmp_path):
     c = local
     with c.websocket_connect("/ws/mobile") as ws:
         sync(ws)
@@ -119,6 +122,7 @@ def test_mirror(local):
             assert feedback["type"] == "step_feedback" and feedback["error_px"] == 0
         assert ws.receive_json()["type"] == "exam_end"
         job = c.get(API + "jobs").json()
+        assert (tmp_path / job["run_id"] / "physical_report.html").is_file()
         result = c.app.state.store.exam_result(job["run_id"])
         assert len(result.actions) == 9
         assert result.actions[-1].main.duration == pytest.approx(200)
