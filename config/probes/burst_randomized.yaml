@@ -1,6 +1,6 @@
 probe:
   name: "burst_randomized"
-  description: "抗互斥优化调度策略：单槽长驻留 Macro-Batching、重尾间隔、随机换槽、内容长度自适应停留、拟人打字节奏与微颤"
+  description: "分段轮换。每台连做几个动作再换机，阅读时间随内容变化，离线模拟也会改变滑动和打字节奏。"
   seed: 202
   scheduling:
     policy: "weighted_random_burst"

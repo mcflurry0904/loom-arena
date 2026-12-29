@@ -5,7 +5,7 @@ import numpy as np
 
 from ..config import ArenaConfig, Strategy
 from ..ingest.virtual_bridge import VirtualStageBridge
-from ..models import Run, Session
+from ..models import Run, Session, uid
 from ..storage import SessionStore
 from .gateway_client import GatewayClient
 from .local_sim import simulate
@@ -69,11 +69,15 @@ async def run_probe(
     cfg: ArenaConfig,
     strategy: Strategy,
     transport: httpx.AsyncBaseTransport | None = None,
+    *,
+    run_id: str | None = None,
+    name: str | None = None,
 ) -> Run:
     local = cfg.probe.mode == "sim_local"
     run = store.create_run(
         Run(
-            name=strategy.name,
+            run_id=run_id or uid("run"),
+            name=name or strategy.name,
             role="loom_candidate",
             strategy_name=strategy.name,
             baseline_source="sim_probe" if local else "gateway_probe",
@@ -81,7 +85,7 @@ async def run_probe(
         )
     )
     if local:
-        simulate(store, cfg, strategy, run)
+        await asyncio.to_thread(simulate, store, cfg, strategy, run)
     else:
         async with httpx.AsyncClient(
             timeout=cfg.gateway.timeout_sec, transport=transport

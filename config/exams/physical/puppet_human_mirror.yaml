@@ -1,0 +1,28 @@
+id: puppet_human_mirror
+kind: physical
+title: 人手同卷镜像挑战
+purpose: 跟随靶纸完成 20 题，与机器逐题比较落点、速度峰值、微颤、停留时长和接触椭圆。
+difficulty: 基础
+scenarios: [机手对照, virtual_stage, puppet_phone, human_mirror, offline_replay]
+seconds: 45
+steps:
+  - {label: 轻点中心, module: grid_accuracy, start: [0.50, 0.50]}
+  - {label: 轻点左上, module: grid_accuracy, start: [0.22, 0.20]}
+  - {label: 轻点右上, module: grid_accuracy, start: [0.78, 0.20]}
+  - {label: 轻点右下, module: grid_accuracy, start: [0.78, 0.80]}
+  - {label: 轻点左下, module: grid_accuracy, start: [0.22, 0.80]}
+  - {label: 自然向上滑, module: swipe_fidelity, start: [0.50, 0.75], end: [0.50, 0.25], duration_ms: 760}
+  - {label: 自然向下滑, module: swipe_fidelity, start: [0.50, 0.25], end: [0.50, 0.68], duration_ms: 660}
+  - {label: 向左甩滑, module: swipe_fidelity, start: [0.78, 0.50], end: [0.22, 0.50], duration_ms: 390}
+  - {label: 向右甩滑, module: swipe_fidelity, start: [0.22, 0.50], end: [0.78, 0.50], duration_ms: 390}
+  - {label: 斜滑至右上, module: swipe_fidelity, start: [0.25, 0.70], end: [0.75, 0.30], duration_ms: 710}
+  - {label: 斜滑至右下, module: swipe_fidelity, start: [0.25, 0.30], end: [0.75, 0.70], duration_ms: 710}
+  - {label: 轻按 50 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 50}
+  - {label: 短按 85 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 85}
+  - {label: 按住 150 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 150}
+  - {label: 按住 300 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 300}
+  - {label: 左侧自然双击, module: timing_solenoid, start: [0.32, 0.58], count: 2, interval_ms: 220}
+  - {label: 右侧自然双击, module: timing_solenoid, start: [0.68, 0.58], count: 2, interval_ms: 220}
+  - {label: 短滑向上, module: swipe_fidelity, start: [0.35, 0.68], end: [0.35, 0.52], duration_ms: 280}
+  - {label: 接着短滑向右, module: swipe_fidelity, start: [0.35, 0.52], end: [0.65, 0.52], duration_ms: 260}
+  - {label: 最后短滑向上, module: swipe_fidelity, start: [0.65, 0.52], end: [0.65, 0.36], duration_ms: 280}

@@ -1,4 +1,4 @@
-"""Distribution tests and deterministic reference fixtures, never human recordings."""
+"""比较两卷的数字分布。下方生成的示例只能标记为合成参考卷。"""
 
 import math
 from typing import Literal
@@ -15,6 +15,7 @@ from .features import EPS
 def compare(base: list[float], candidate: list[float]) -> Drift | None:
     if min(len(base), len(candidate)) < 6:
         return None
+    # KS 看最大的累计比例差，W 看平均搬动距离，除以参考卷中间一半的跨度。
     ks = stats.ks_2samp(base, candidate)
     w = float(stats.wasserstein_distance(base, candidate) / (stats.iqr(base) + EPS))
     score = 100 * np.clip(0.55 * ks.statistic + 0.45 * np.tanh(0.65 * w), 0, 1)

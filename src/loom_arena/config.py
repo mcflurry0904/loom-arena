@@ -1,4 +1,4 @@
-"""Strict YAML configuration, rooted at the project containing arena.yaml."""
+"""配置从 arena.yaml 所在项目定位，切换工作目录不会改变相对路径。"""
 
 import re
 from pathlib import Path
@@ -206,7 +206,7 @@ def _merge(base: dict[str, Any], override: dict[str, Any]) -> None:
 def _config_files(
     path: Path | str | None, preset: str | None = None
 ) -> tuple[Path, dict[str, Any]]:
-    """A generated overlay inherits the base file's paths and named resources."""
+    """工作区只覆盖指定项，策略和数据路径仍从基础配置查找。"""
     file = resolve_arena_config_path(path)
     data = _read(file)
     overrides: dict[str, Any] = {}
@@ -220,7 +220,7 @@ def _config_files(
             raise ValueError("Nested base_config overlays are not supported")
     if preset:
         _merge(data, _read(_named(file.parent / "presets", preset)))
-    # An orchestrator's allocated ports and slots must survive a preset selection.
+    # 预设先合并，避免覆盖工作区已经分配好的端口和槽位。
     _merge(data, overrides)
     return file, data
 

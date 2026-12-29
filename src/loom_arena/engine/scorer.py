@@ -1,4 +1,4 @@
-"""Explainable group scores and novelty models fit only on reference data."""
+"""把每个扣分原因折算成总分贡献。模型只用参考卷学习。"""
 
 from typing import Any
 
@@ -23,7 +23,7 @@ def risk(x: float) -> float:
 
 
 def _novelty(train: Array, test: Array, seed: int) -> Array:
-    """Fit preprocessing inside each fold. Higher values always indicate novelty."""
+    """每折单独选特征、定尺度，防止提前看到留出样本。返回值越高越反常。"""
     keep = np.ptp(train, axis=0) > EPS
     scaler = RobustScaler().fit(train[:, keep])
     x, y = scaler.transform(train[:, keep]), scaler.transform(test[:, keep])
@@ -36,7 +36,7 @@ def _novelty(train: Array, test: Array, seed: int) -> Array:
 
 
 def _spread_ratios(x: Array, y: Array) -> dict[str, float]:
-    """Use IQR for robustness, falling back to standard deviation for tied quartiles."""
+    """优先比中间一半样本的跨度，参考跨度为零时两边都改用标准差。"""
     names = SWIPE_VECTOR if x.shape[1] == len(SWIPE_VECTOR) else tuple(map(str, range(x.shape[1])))
 
     def spread(a: Array) -> Array:
@@ -94,8 +94,8 @@ def ensemble(base: list[list[float]], candidate: list[list[float]], seed: int) -
             "collapsed_fraction": collapsed,
             "median_ratio": median,
         }
-        # A cluster at the reference median may have no pointwise outliers.
-        # Count only the incremental risk so attribution still sums to the score.
+        # 每次滑动都恰好落在参考中位数附近，也可能是在重复模板。
+        # 只补模型分与下限的差额，避免同一份风险被算两次。
         risks["mode_collapse"] = risk(1 - median) if collapsed > 0.5 else 0.0
         contributions["mode_collapse"] = max(
             0.0, risks["mode_collapse"] - sum(contributions.values())
@@ -137,7 +137,7 @@ def score_micro(base: Features, test: Features, drift: dict[str, Drift]) -> None
         ratios = _spread_ratios(np.asarray(base.vectors), np.asarray(test.vectors))
         low = {k: v for k, v in ratios.items() if v < COLLAPSE_RATIO}
         if len(low) > len(ratios) / 2:
-            # Attribute lost variation to the affected kinematic groups.
+            # 把异常缺少变化的特征计回对应的动作组。
             for k, ratio in low.items():
                 scores[k] = max(scores.get(k, 0), risk(1 - ratio))
     for name, keys in {
@@ -191,7 +191,7 @@ def score_session(base: Features, test: Features, drift: dict[str, Drift]) -> No
     layer = test.result
     m, r = layer.metrics, layer.risks
     scores = drift_scores(base, test, drift)
-    # Keep the raw touch distribution in reports without counting it twice.
+    # 原始触控间隔留在明细中，评分只用决策间隔，避免重复计分。
     scores.pop("iai_sec", None)
     if scores:
         r["timing_drift"] = float(np.mean(list(scores.values())))
@@ -236,7 +236,7 @@ def score_matrix(test: Features) -> None:
         return
     m, r = layer.metrics, layer.risks
     r["mutex"] = risk(m["mutex_suppression"]) * min(1, 0.02 / m["mutex_p_value"])
-    # matrix() already requires multiple active slots and repeated activity.
+    # 已经确认多机反复操作。触屏完全不重叠时，再查阅读前后的活跃窗口。
     if m.get("observed_overlap_ms") == 0 and "window_mutex_p_value" in m:
         window = risk(m["window_mutex_suppression"]) * min(1, 0.02 / m["window_mutex_p_value"])
         r["mutex"] = max(r["mutex"], window)
@@ -244,9 +244,8 @@ def score_matrix(test: Features) -> None:
     slots = len(test.chart["lanes"])
     corr = m.get("cohort_corr") or 0.0
     sync = risk((max(m["cohort_cosine"], corr) - 0.55) / 0.35)
-    # Mean pairwise Pearson cannot fall below -1/(slots-1). In particular,
-    # eight balanced, perfectly exclusive slots reach only -1/7, not -0.15.
-    # Check occupied buckets as well, but require enough opportunities to overlap.
+    # 八台手机平均分时独占，平均相关系数最低也只到 −1/7。
+    # 因此还要查非空的五秒窗口，并确认本来有足够多的重叠机会。
     active_corr = m.get("cohort_active_corr") or 0.0
     active_exclusion = min(
         risk((-active_corr * (slots - 1) - 0.5) / 0.5),
@@ -271,73 +270,97 @@ def score_matrix(test: Features) -> None:
     combine(layer, {"mutex": 1.5, "floor": 1.1, "travel": 1.3, "order": 1.4, "synchrony": 1.5})
 
 
-# Evidence is included in each recommendation, not inferred from a strategy name.
+# 先看实测证据，再告诉读者该去哪一层排查。策略名称不参与判断。
 RULES = {
+    "timing_drift": (
+        "weaver",
+        "inter_action_sec_mean",
+        "做决定和看内容花的时间与参考卷不同",
+        "按划卡和聊天分开，查看等待时间是整体偏短，还是偶尔停很久。",
+    ),
+    "markov": (
+        "weaver",
+        "scenario_mix",
+        "做完一个动作后，下一步的选择和参考卷差得多",
+        "先核对场景比例，再看切图、详情、划卡和聊天之间的跳转。",
+    ),
+    "floor": (
+        "weaver",
+        "inter_slot_extra_pause_sec",
+        "即使最快的几次换机也有明显空档",
+        "对照舞台时间戳，分开看排班等待和机械臂移动各花了多久。",
+    ),
+    "relay": (
+        "weaver",
+        "burst_actions_min / burst_actions_max",
+        "每台手机只做很少几个动作就交给下一台",
+        "沿时间轴核对每台的连续操作次数和排班日志。",
+    ),
     "smoothness": (
         "loom-gateway",
         "motion/kinematics.py / human_default.yaml",
-        "LDLJ 与微颤频谱偏离基线",
-        "在离线轨迹对照中加入 6–12 Hz 微颤，复测能量比和起止速度。",
+        "滑动的顺滑程度或细微摆动和参考卷差得多",
+        "对照同一屏宽的滑动，检查轨迹平滑处理是否抹掉了手指的小幅修正。",
     ),
     "curvature": (
         "loom-gateway",
         "motion/kinematics.py / swipe.curvature_std",
-        "曲率及转角符号变化异常",
-        "检查起止段的转向修正，复测曲率熵。",
+        "滑动时转弯的幅度或方向与参考卷不同",
+        "叠放多次轨迹，检查起步和收尾处是否反复走同一条弧线。",
     ),
     "velocity": (
         "loom-gateway",
         "motion/kinematics.py / swipe.velocity_profile",
-        "速度峰值时刻或偏度异常",
-        "对比非对称 Beta 剖面与余弦曲线。",
+        "滑到最快的时机或加减速过程异常",
+        "对齐滑动起点和终点，检查速度规划是否让每次都在同一位置达到最快。",
     ),
     "boundary": (
         "loom-gateway",
         "motion/kinematics.py / tap.jitter_max_radius_mm / bbox",
-        "点击径向尾部出现截断",
-        "保留安全区，使用拒绝重采样复测边缘堆积。",
+        "点击落点像被一条边界挡住了",
+        "保留按钮安全区，检查越界落点是否全被挤到边缘。",
     ),
     "tap": (
         "loom-gateway",
         "motion/kinematics.py / tap.dwell_std_ms",
-        "点击时长或落点分布偏离",
-        "对照相同按钮的停留与落点离散度。",
+        "按住按钮的时间或落点和参考卷不同",
+        "选同一个按钮，比较按下到抬起的时间和落点散开的范围。",
     ),
     "ellipse": (
         "loom-gateway",
         "touchMajor / touchMinor",
-        "原生电容椭圆面积或按压包络变化过小",
+        "按下到抬起，接触面积变化太小",
         "复核原生采样是否被量化或填入常数，再对照指腹与压头的接触面积曲线。",
     ),
     "mode_collapse": (
         "loom-gateway",
         "motion/kinematics.py / swipe",
-        "滑动特征出现模式坍缩",
-        "核查是否重复使用轨迹模板或随机种子，按特征比较候选与基线的离散度。",
+        "多次滑动过于相似（模式坍缩）",
+        "检查是否重复使用轨迹模板或随机种子，比较每项特征在两卷中的变化范围。",
     ),
     "keyboard": (
         "weaver",
         "key_flight_ms",
-        "跨键耗时与键距不匹配",
-        "按键距分层检查飞行时间和回删率。",
+        "打字节拍、停顿或回删习惯异常",
+        "把近键和远键分开，检查移指时间、长停顿与回删次数。",
     ),
     "cadence": (
         "weaver",
         "inter_action_sec_mean / inter_action_sec_std",
-        "决策间隔过短、过于规律或存在自相关",
-        "对照同场景基线的决策间隔中位数、变异系数和周期检验。",
+        "刷得太快、间隔太整齐，或总在重复同一种节拍",
+        "在同一场景对照两次决定之间的等待时间，检查是否用了固定计时器。",
     ),
     "content": (
         "weaver",
         "content_adaptive",
-        "停留与内容复杂度关联弱",
+        "内容长短对停留时间影响很小",
         "按文字长度和照片数量分组复核阅读耗时。",
     ),
     "decisions": (
         "weaver",
         "like_ratio / streak_alternating_bias",
-        "划卡偏好或决策序列异常",
-        "核对喜欢比例、交替模板与三元组分布。",
+        "喜欢的比例或划卡顺序异常",
+        "核对喜欢的比例，检查连续三张卡的选择是否总按同一顺序重复。",
     ),
     "popup": (
         "weaver",
@@ -348,31 +371,35 @@ RULES = {
     "mutex": (
         "weaver",
         "burst_actions_min / burst_actions_max",
-        "跨槽触控或活跃窗口互斥显著",
-        "对照触屏与扩张窗口的重叠时长和置换检验，复核单龙门独占期。",
+        "多台手机很少同时操作，像在排队",
+        "沿时间轴查看每台手机何时按下和抬起，核对排班器里机械臂的占用记录。",
     ),
     "synchrony": (
         "weaver",
         "scheduling.policy",
-        "槽位活动高度同步或排他轮班",
-        "按 5 秒桶核对多槽并发率、相关方向和有效活动窗口。",
+        "几台手机总是同时动，或轮流独占一段时间",
+        "每五秒看一次有几台手机在动，核对排班器的启动和等待记录。",
     ),
     "travel": (
         "weaver",
         "inter_slot_extra_pause_sec",
-        "跨槽耗时或其下界随距离增加",
-        "分开统计空移与静默时间，复核近、远组耗时的第 10 百分位差。",
+        "两台手机离得越远，切换往往越慢",
+        "把机械臂移动和排班等待分开计时，比较近处与远处最快的一成记录。",
     ),
     "order": (
         "weaver",
         "scheduling.policy",
-        "槽位顺序熵过低",
-        "对比随机槽序与顺次轮询的转移矩阵。",
+        "换手机的顺序太固定",
+        "从同一台手机出发，统计下一次去了哪里，核对排班顺序。",
     ),
 }
 
 
 EVIDENCE = {
+    "timing_drift": ("decision_iai_sec", "content_dwell_ms", "read_latency_ms"),
+    "markov": ("markov_jsd", "transition_entropy"),
+    "floor": ("switch_floor_ms", "sub100_rate"),
+    "relay": ("macro_batch_size",),
     "smoothness": ("ldlj_mean", "ldlj_iqr", "tremor_psd_ratio"),
     "curvature": ("curvature_entropy", "sign_flip_rate"),
     "velocity": ("velocity_peak_ratio", "peak_std"),
@@ -415,7 +442,7 @@ def evidence(feature: str, metrics: dict[str, Any], drift: dict[str, Drift]) -> 
     values = []
     for k in EVIDENCE.get(feature, ()):
         if k in drift:
-            values.append(f"{k} {drift[k].candidate:.3g}（基线 {drift[k].baseline:.3g}）")
+            values.append(f"{k} {drift[k].candidate:.3g}（参考卷 {drift[k].baseline:.3g}）")
         elif fields.get(k) is not None:
             values.append(f"{k} {fields[k]:.3g}")
     return " · ".join(values)

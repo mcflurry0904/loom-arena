@@ -1,4 +1,4 @@
-"""Pure run comparison, independent of strategy names and source labels."""
+"""公平阅卷。角色只用来检查参考卷，策略名、备注和来源不会传给评分函数。"""
 
 import numpy as np
 
@@ -6,13 +6,16 @@ from ..config import Analysis
 from ..models import ArenaReport, Drift
 from ..storage import SessionStore
 from .features import Sample
+from .health import provenance, sample_health
 from .layer1_micro import micro
 from .layer2_session import session_features
 from .layer3_matrix import matrix
 from .scorer import ensemble, hints, score_matrix, score_micro, score_session
 
 
-def analyze(store: SessionStore, baseline_id: str, candidate_id: str, cfg: Analysis) -> ArenaReport:
+def analyze(
+    store: SessionStore, baseline_id: str, candidate_id: str, cfg: Analysis, exam_id: str = ""
+) -> ArenaReport:
     baseline = store.get_run(baseline_id)
     candidate = store.get_run(candidate_id)
     if baseline.role != "human_baseline" or baseline_id == candidate_id:
@@ -39,6 +42,7 @@ def analyze(store: SessionStore, baseline_id: str, candidate_id: str, cfg: Analy
         "l3_matrix": c3.result,
         "ensemble_ml": ml,
     }
+    # 缺考不等于零风险。只给有分且权重大于零的项目分配权重。
     available = {
         key: w
         for key, w in cfg.layer_weights.model_dump().items()
@@ -47,7 +51,20 @@ def analyze(store: SessionStore, baseline_id: str, candidate_id: str, cfg: Analy
     weights = {key: w / sum(available.values()) for key, w in available.items()}
     total = sum((layers[k].score or 0.0) * w for k, w in weights.items()) if weights else None
     thresholds = cfg.verdict_thresholds
+    # 只有在分数和权重已确定后，报告才按考卷整理证据、核对采集渠道。
+    level, banner = provenance(baseline, candidate, test)
+    health = sample_health(exam_id, baseline, b1, test, c1, c2, c3, ml, cfg)
+    if level == "virtual_stage" and test.strokes:
+        traces = store.verified_traces(candidate_id)
+        if traces and set(traces) == {s.stroke_id for s in test.strokes}:
+            level = "production_live"
+            banner = "实战级验收 · Weaver 旁路逐笔核验与真人标准卷。触控来自虚拟舞台，不含硬件验收"
+            health["weaver_traces"] = traces
     return ArenaReport(
+        provenance=level,
+        banner=banner,
+        health=health,
+        exam_id=exam_id,
         baseline=baseline,
         candidate=candidate,
         baseline_source=baseline.baseline_source,

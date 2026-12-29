@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>发现 · 漫游</title>
+  <link rel="stylesheet" href="/src/cloth/cloth.css">
+</head>
+<body data-scene="swipe_deck">
+  <header>
+    <b class="brand">漫游</b>
+    <span class="filter">附近 · 推荐</span>
+    <a href="/cloth/chat">私信 ›</a>
+  </header>
+  <div class="stack"></div>
+  <article id="deck" data-target-id="card" aria-label="左右滑动卡片">
+    <div id="art"></div>
+    <div id="progress"></div>
+    <div id="stamp"></div>
+    <section id="profile"><h1></h1><p></p><div id="tags"></div></section>
+  </article>
+  <button class="choice" id="btn_nope" aria-label="不喜欢">
+    <svg viewBox="0 0 32 32"><path d="M7 7L25 25M7 25L25 7" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg>
+  </button>
+  <button class="choice" id="btn_superlike" aria-label="超级喜欢">
+    <svg viewBox="0 0 32 32"><path d="M16 1L20 11 31 12 23 20 25 31 16 25 7 31 9 20 1 12 12 11Z"/></svg>
+  </button>
+  <button class="choice" id="btn_like" aria-label="喜欢">
+    <svg viewBox="0 0 32 32"><path d="M16 29C-8 13 5-4 16 7C27-4 40 13 16 29"/></svg>
+  </button>
+  <script vite-ignore src="/sdk/arena-bridge.js"></script>
+  <script type="module" src="/src/cloth/swipe-entry.ts"></script>
+</body>
+</html>

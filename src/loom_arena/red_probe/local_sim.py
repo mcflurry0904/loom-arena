@@ -1,4 +1,4 @@
-"""Fast, single-head simulation. Logical time only, no sleeps or I/O outside SQLite."""
+"""模拟一只机械臂轮流操作手机。只推进模拟时钟，不等待也不控制硬件。"""
 
 from math import dist
 

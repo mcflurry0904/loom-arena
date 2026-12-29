@@ -14,14 +14,13 @@ from .strategies import Action
 def swipe_duration(
     slot: Slot, start: tuple[float, float], end: tuple[float, float], sampled_ms: int = 0
 ) -> int:
-    """Clamp the requested duration to the gateway's feasible speed and duty limits."""
+    """按真实物理距离校验速度和持续通电时间。上下限无交集时拒绝动作。"""
     p = slot.calibration_points
     scales = []
     for a, b in ((0, 1), (0, 3)):
         scales.append(dist(p.physical_mm[a], p.physical_mm[b]) / dist(p.pixel[a], p.pixel[b]))
     length = hypot((start[0] - end[0]) * scales[0], (start[1] - end[1]) * scales[1])
-    # Endpoints may each shift 2.5 mm. Allow for S-profile speed and up to 60 ms
-    # dwell at the fast end. At the slow end, reserve 100 ms of actuator headroom.
+    # 两个端点各可能偏移 2.5 毫米。快速端预留变速和 60 毫秒按压时间，慢速端留出 100 毫秒余量。
     min_ms = ceil(60 + 2.65 * (length + 5) * 1000 / 250)
     max_ms = min(1400 - 100, floor((length - 5) * 1000 / 20))
     if min_ms > max_ms:

@@ -1,6 +1,6 @@
 probe:
   name: "naive_round_robin"
-  description: "典型朴素单龙门轮询策略：按槽位顺序 1->2->...->N 轮转、近似固定节拍、无内容自适应、机械贝塞尔滑动"
+  description: "顺序轮换。每台手机做一次就换下一台，间隔基本固定，不随内容变化。"
   seed: 101
   scheduling:
     policy: "round_robin"

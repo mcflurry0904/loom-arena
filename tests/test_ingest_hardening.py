@@ -19,7 +19,12 @@ from loom_arena.storage import SessionStore
 
 @pytest.fixture
 def recording():
-    with SessionStore(":memory:") as store, TestClient(create_app(store=store)) as client:
+    with (
+        SessionStore(":memory:") as store,
+        TestClient(
+            create_app(store=store), base_url="http://127.0.0.1", client=("127.0.0.1", 50000)
+        ) as client,
+    ):
         run = store.create_run(
             Run(name="web", role="human_baseline", baseline_source="recorded_human")
         )

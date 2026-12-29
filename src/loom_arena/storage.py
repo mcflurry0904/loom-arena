@@ -1,4 +1,4 @@
-"""One serialized writer, WAL readers and transactional JSONL replay."""
+"""四张原始记录表保持原样。默认卷和报告单独保存，删除卷子时一起清理。"""
 
 import json
 import sqlite3
@@ -7,7 +7,10 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Self
 
-from .models import Run, Session, TouchStroke, UiEvent, now_ms
+from .exams.models import AuditReport
+from .models import ArenaReport, Run, Session, TouchStroke, UiEvent, now_ms
+from .physical.mirror_compare import compare
+from .physical.schemas import EvalReport
 
 DDL = """
 PRAGMA journal_mode=WAL;
@@ -30,6 +33,24 @@ CREATE TABLE IF NOT EXISTS ui_events(
 CREATE INDEX IF NOT EXISTS session_run ON sessions(run_id);
 CREATE INDEX IF NOT EXISTS stroke_time ON touch_strokes(run_id,start_ts_ms);
 CREATE INDEX IF NOT EXISTS event_time ON ui_events(run_id,ts_ms);
+CREATE TABLE IF NOT EXISTS arena_default(
+ singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+ run_id TEXT NOT NULL REFERENCES runs ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS arena_results(
+ candidate TEXT REFERENCES runs ON DELETE CASCADE,
+ baseline TEXT REFERENCES runs ON DELETE CASCADE,
+ created REAL NOT NULL, score REAL, verdict TEXT, report TEXT NOT NULL,
+ PRIMARY KEY(candidate, baseline));
+CREATE TABLE IF NOT EXISTS exam_results(
+ run_id TEXT PRIMARY KEY,
+ kind TEXT NOT NULL CHECK(kind IN ('physical','human_mirror','audit')),
+ exam_id TEXT NOT NULL, mode TEXT NOT NULL, title TEXT NOT NULL, created REAL NOT NULL,
+ verdict TEXT NOT NULL, provenance TEXT NOT NULL, report TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS exam_recent ON exam_results(kind,exam_id,created DESC);
+CREATE TABLE IF NOT EXISTS capture_traces(
+ run_id TEXT REFERENCES runs ON DELETE CASCADE,
+ stroke_id TEXT PRIMARY KEY REFERENCES touch_strokes ON DELETE CASCADE,
+ trace_id TEXT NOT NULL);
 """
 
 
@@ -90,6 +111,21 @@ class SessionStore:
                 raise KeyError(run_id)
             return Run(**_decode(row))
 
+    def record_traces(self, rid: str, traces: dict[str, str]) -> None:
+        with self.lock, self.db:
+            self.db.executemany(
+                "INSERT INTO capture_traces VALUES(?,?,?)",
+                [(rid, sid, tid) for sid, tid in traces.items()],
+            )
+
+    def verified_traces(self, rid: str) -> dict[str, str]:
+        with self.lock:
+            return dict(
+                self.db.execute(
+                    "SELECT stroke_id,trace_id FROM capture_traces WHERE run_id=?", (rid,)
+                )
+            )
+
     def list_runs(self) -> list[dict[str, Any]]:
         with self.lock:
             rows = self.db.execute("""SELECT r.*,
@@ -102,6 +138,172 @@ class SessionStore:
     def delete_run(self, run_id: str) -> None:
         with self.lock, self.db:
             self.db.execute("DELETE FROM runs WHERE run_id=?", (run_id,))
+
+    def check_reference(self, rid: str, *, human_only: bool = False) -> None:
+        with self.lock:
+            run = self.get_run(rid)
+            if run.role != "human_baseline" or (
+                human_only and run.baseline_source != "recorded_human"
+            ):
+                raise ValueError("请选择真人录制的标准卷。")
+            if not self.db.execute(
+                "SELECT 1 FROM touch_strokes WHERE run_id=? LIMIT 1", (rid,)
+            ).fetchone():
+                raise ValueError("这份标准卷还没有动作，请先在手机上录制。")
+
+    def edit_run(self, rid: str, name: str | None, make_default: bool) -> None:
+        with self.lock, self.db:
+            self.get_run(rid)
+            if make_default:
+                self.check_reference(rid, human_only=True)
+                self.db.execute("INSERT OR REPLACE INTO arena_default VALUES(1,?)", (rid,))
+            if name is not None:
+                self.db.execute("UPDATE runs SET name=? WHERE run_id=?", (name, rid))
+
+    def remember(self, report: ArenaReport) -> None:
+        data = report.model_dump_json()
+        with self.lock, self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO arena_results VALUES(?,?,?,?,?,?)",
+                (
+                    report.candidate.run_id,
+                    report.baseline.run_id,
+                    report.created_at_ms,
+                    report.total_score,
+                    report.verdict,
+                    data,
+                ),
+            )
+
+    def save_exam(self, report: EvalReport | AuditReport) -> None:
+        """Append an immutable snapshot. Pair compatible human attempts by target geometry."""
+        with self.lock, self.db:
+            if isinstance(report, AuditReport):
+                fields = (
+                    "audit",
+                    "adversarial_blind_audit",
+                    "offline_replay",
+                    "考官自检",
+                    report.verdict,
+                )
+            else:
+                kind = "human_mirror" if report.mode == "human_mirror" else "physical"
+                fields = (
+                    kind,
+                    report.suite_name,
+                    report.mode,
+                    report.summary["title"],
+                    report.overall_status,
+                )
+                if kind == "physical" and not report.mirror:
+                    for row in self.db.execute(
+                        "SELECT report FROM exam_results WHERE kind='human_mirror' AND exam_id=? ORDER BY created DESC",
+                        (report.suite_name,),
+                    ):
+                        human = EvalReport.model_validate_json(row[0])
+                        try:
+                            report.mirror = compare(report, human)
+                        except ValueError:
+                            continue
+                        break
+            self.db.execute(
+                "INSERT INTO exam_results VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    report.run_id,
+                    *fields[:4],
+                    now_ms(),
+                    fields[4],
+                    report.provenance,
+                    report.model_dump_json(),
+                ),
+            )
+
+    def exam_library(self) -> list[dict[str, Any]]:
+        with self.lock:
+            return [
+                dict(r)
+                for r in self.db.execute(
+                    "SELECT run_id,kind,exam_id,mode,title,created,verdict,provenance FROM exam_results ORDER BY created DESC,rowid DESC"
+                )
+            ]
+
+    def exam_result(self, rid: str) -> EvalReport | AuditReport:
+        with self.lock:
+            row = self.db.execute(
+                "SELECT kind,report FROM exam_results WHERE run_id=?", (rid,)
+            ).fetchone()
+            if not row:
+                raise KeyError(rid)
+            if row[0] == "audit":
+                return AuditReport.model_validate_json(row[1])
+            return EvalReport.model_validate_json(row[1])
+
+    def latest_results(self) -> tuple[EvalReport | None, ArenaReport | None, AuditReport | None]:
+        with self.lock:
+            rows = self.exam_library()
+            machine = next((r for r in rows if r["kind"] == "physical"), None)
+            audit = next((r for r in rows if r["kind"] == "audit"), None)
+            a = self.exam_result(audit["run_id"]) if audit else None
+            p = self.exam_result(machine["run_id"]) if machine else None
+            b = self.db.execute(
+                "SELECT candidate,baseline FROM arena_results ORDER BY created DESC LIMIT 1"
+            ).fetchone()
+            return (
+                p if isinstance(p, EvalReport) else None,
+                self.result(*b) if b else None,
+                a if isinstance(a, AuditReport) else None,
+            )
+
+    def result(self, candidate: str, baseline: str) -> ArenaReport:
+        with self.lock:
+            row = self.db.execute(
+                "SELECT report FROM arena_results WHERE candidate=? AND baseline=?",
+                (candidate, baseline),
+            ).fetchone()
+            if not row:
+                raise KeyError(candidate)
+            report = ArenaReport.model_validate_json(row[0])
+            # 改备注不必重新算分。快照保留当时的来源、样本数和权重。
+            report.candidate.name = self.get_run(candidate).name
+            report.baseline.name = self.get_run(baseline).name
+            return report
+
+    def library(self, connected: set[str]) -> dict[str, Any]:
+        with self.lock:
+            default = self.db.execute("SELECT run_id FROM arena_default").fetchone()
+            results = self.db.execute(
+                "SELECT candidate,baseline,created,score,verdict FROM arena_results ORDER BY created"
+            )
+            latest = {r["candidate"]: dict(r) for r in results}
+            live = {
+                s["run_id"]
+                for s in self.db.execute(
+                    "SELECT run_id, session_id FROM sessions WHERE ended_at_ms IS NULL"
+                )
+                if s["session_id"] in connected
+            }
+            runs = self.list_runs()
+            for r in runs:
+                r.pop("metadata")
+                r.update(online=r["run_id"] in live, report=latest.get(r["run_id"]))
+            return {"runs": runs, "default": default[0] if default else None}
+
+    def activity(self, rid: str, connected: set[str]) -> dict[str, Any]:
+        with self.lock:
+            sessions = self.sessions(rid)
+            slots = dict.fromkeys((s.slot_id for s in sessions), 0)
+            slots.update(
+                self.db.execute(
+                    "SELECT slot_id,count(*) FROM touch_strokes WHERE run_id=? GROUP BY slot_id",
+                    (rid,),
+                ).fetchall()
+            )
+            return {
+                "slots": slots,
+                "online": sum(s.session_id in connected for s in sessions),
+                "ended": bool(sessions) and all(s.ended_at_ms is not None for s in sessions),
+                "sessions": len(sessions),
+            }
 
     def _insert_session(self, s: Session) -> None:
         run = self.get_run(s.run_id)

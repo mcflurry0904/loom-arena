@@ -17,7 +17,7 @@ virtual_stage:
   prefer_mock_phone_ws: true
 
 cloth:
-  # 默认托管内置 Magic Cloth  starter scenes；未来可改为外部独立 magic-cloth 地址
+  # 默认使用内置手机场景。外部录制页面可在这里设置地址。
   external_origin: null
   default_screen_size_px: [1080, 2400]
   interference:

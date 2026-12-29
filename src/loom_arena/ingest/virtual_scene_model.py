@@ -1,19 +1,26 @@
-"""Deterministic semantic projection of captured pixels onto the two Cloth layouts."""
+"""按两套手机布局推算点中了什么。触控来自舞台，卡片和聊天含义来自布局。"""
 
 import json
+from functools import cache
 from math import dist
 from pathlib import Path
 from typing import Any
 
 from ..models import Box, Session, TouchStroke, UiEvent
 
-LAYOUT = json.loads(
-    (Path(__file__).parents[1] / "cloth_web" / "layout.json").read_text(encoding="utf8")
-)
+
+@cache
+def _layout() -> dict[str, Any]:
+    # Defer loading until a scene is used so a missing build cannot prevent
+    # FastAPI from starting and displaying the recovery instructions.
+    path = Path(__file__).parents[1] / "web_dist" / "cloth" / "layout.json"
+    if not path.is_file():
+        path = Path(__file__).parents[3] / "frontend" / "public" / "cloth" / "layout.json"
+    return dict(json.loads(path.read_text(encoding="utf8")))
 
 
 def bbox(scene: str, target: str, w: int, h: int) -> Box:
-    a, b, c, d = LAYOUT[scene][target]
+    a, b, c, d = _layout()[scene][target]
     return a * w, b * h, c * w, d * h
 
 
@@ -35,7 +42,7 @@ class VirtualSceneModel:
 
     @property
     def card(self) -> dict[str, Any]:
-        cards = LAYOUT["cards"]
+        cards = _layout()["cards"]
         return dict(cards[self.index % len(cards)])
 
     def event(self, event_type: str, ts: float, **data: Any) -> UiEvent:
@@ -56,7 +63,7 @@ class VirtualSceneModel:
                 photo_count=c["photos"],
                 complexity_score=c["complexity"],
             )
-        replies = LAYOUT["replies"]
+        replies = _layout()["replies"]
         reply = replies[self.index % len(replies)]
         self.incoming = len(reply)
         return self.event(
@@ -70,7 +77,7 @@ class VirtualSceneModel:
     def hit(self, t: TouchStroke) -> None:
         w, h = self.session.screen_w, self.session.screen_h
         x, y = t.points[0][:2]
-        for target in LAYOUT[self.scene]:
+        for target in _layout()[self.scene]:
             a, b, c, d = box = bbox(self.scene, target, w, h)
             if a <= x <= c and b <= y <= d:
                 t.target_id = target
@@ -174,7 +181,7 @@ class VirtualSceneModel:
                 xy = center(t.target_bbox_px)
                 back = k == "key_backspace"
                 self.deletes += int(back)
-                added = len(LAYOUT["quick"][int(k[-1]) - 1]) if k.startswith("quick_") else 1
+                added = len(_layout()["quick"][int(k[-1]) - 1]) if k.startswith("quick_") else 1
                 self.count = max(0, self.count + (-1 if back else added))
                 events.append(
                     self.event(

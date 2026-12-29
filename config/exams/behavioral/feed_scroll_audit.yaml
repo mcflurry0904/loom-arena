@@ -1,0 +1,13 @@
+id: feed_scroll_audit
+kind: behavioral
+title: 信息流刷屏专项卷
+purpose: 对照真人滑动曲线与阅读停留，检查速度峰值、侧向微颤和滑动多样性。
+difficulty: 基础
+scenarios: [swipe_deck, capture, gateway, sim_local]
+seconds: 180
+focus:
+  - 滑动速度剖面与峰值位置
+  - 6–15 Hz 微颤能量比
+  - 曲率熵与轨迹变化
+  - 内容复杂度与停留时间的相关性
+  - ML 集成异常，需至少 20 条有效参考滑动

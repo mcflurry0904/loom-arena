@@ -1,3 +1,3 @@
-"""loom-arena: Adversarial anti-bot detection range for Loom/Weaver."""
+"""Loom 的公平考场，用同一把尺子比较机器与真人的操作。"""
 
 __version__ = "0.1.0"

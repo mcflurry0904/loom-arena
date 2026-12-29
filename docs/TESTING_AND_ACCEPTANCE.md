@@ -1,46 +1,91 @@
-# 自动化测试策略与验收标准 (TESTING_AND_ACCEPTANCE)
+# 如何验收这座考场
 
-## 1. 自动化测试矩阵
+普通使用只需安装 Python 依赖，双击「打开考场.cmd」或运行 `loom-arena serve --open`。FastAPI 使用仓库随附的 `src/loom_arena/web_dist/`，运行时无需 Node.js。以下步骤用于开发与发布验收。[交付报告](../reports/unified_exam_hall_summary.md)与[验收记录](../.agent/ACCEPTANCE.md)保留上一版流程和成绩。
 
-所有测试必须能在完全离线、无浏览器、无外部硬件、无运行中 `loom-gateway` 的环境下独立跑通：
+## 前端构建与交互测试
 
-| 测试文件 | 核心验证目标 |
-| :--- | :--- |
-| `tests/test_config_and_storage.py` | 零参数配置自动寻路、presets/probes 加载、SQLite WAL 建表与大批量 `TouchStroke`/`UiEvent` 读写完整性 |
-| `tests/test_stroke_and_virtual_bridge.py` | 触控点流组装为 tap/swipe/key_tap、粘手/断触兜底、`VirtualSceneModel` 划卡/按键命中映射、本地 mock WS 验证 `VirtualStageBridge` 消费 `ts_ms` |
-| `tests/test_server_and_cloth_api.py` | `:8790` FastAPI 全接口（runs/sessions/clock ping/ingest batch/WS inject）；校验 `/cloth/swipe`、`/cloth/chat`、`/sdk/arena-bridge.js` 返回 200 且**不含外部 http/https CDN 引用**、事件解耦只用 `cloth:event` |
-| `tests/test_layer1_micro.py` | 数学验证：无噪声解析贝塞尔 vs 加 8Hz 生理微颤轨迹在 LDLJ 与 Welch PSD 上的显著差异；硬截断点击集触发高 Boundary Cliff；满足 Fitts 定律 vs 均匀随机按键间隔的相关性差异；极小样本/零方差不产 `NaN` |
-| `tests/test_layer2_session.py` | 数学验证：固定周期轮询触发 Ljung-Box $p < 0.05$ 与低 Burstiness；内容长度相关 vs 盲刷停留的 Spearman 差异；交替决策触发 Runs Test 异常；Markov JSD 与弹窗超快反应检测 |
-| `tests/test_layer3_matrix.py` | 数学验证：4~8 机单龙门零重叠时间轴触发 $R_{	ext{overlap}}=0$ 且 Monte Carlo $p < 0.02$；独立多机时间轴不误报；按物理距离构造的切换耗时精准检出正相关 $ho_{	ext{travel}} > 0.5$；顺次轮询检出低调度熵；单槽位优雅返回 `not_applicable` |
-| `tests/test_scorer_and_adversarial_proof.py` | **蓝军自证测试**：合成拟人基线 vs 合成拟人验证集 → `PASS`（总分 $\le 35$）；合成拟人基线 vs 合成机械单龙门 → `HIGH_RISK`（总分 $\ge 70$），且自动生成指向 `loom-gateway` 与 `weaver` 的调参建议 |
-| `tests/test_red_probe_and_e2e.py` | 本地 mock gateway 验证 `GatewayClient` 发动作、遵循物理速度保护；`sim_local` 运行 `naive_round_robin` 与 `burst_randomized`，验证后者总风险分显著低于前者 |
-| `tests/test_report_and_diff.py` | 生成 `arena_report.json`、`arena_report.html` 与 `arena_diff.html`：校验含 ≥ 5 张内嵌 `<svg`、含严格离线 CSP、零 `http://`/`https://` 外部资源依赖、包含基线来源提示与调参建议，且 `diff` 正确标记 `IMPROVED`/`REGRESSED` |
+用 Node.js 20.19+（20.x）或 22.12 及以上版本，从仓库根目录执行。每条命令都应返回 0。
 
-新增离线回归覆盖以下场景。
+```powershell
+Push-Location frontend
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+Pop-Location
+```
 
-- `test_micro_hardening.py` 检查五折标定、原始轨迹与特征向量的模式坍缩、原生恒圆接触、截断离群点、抖动和双指击键。
-- `test_session_hardening.py` 检查高速偏好刷卡、纯语义决策、动态滞后与状态转移。
-- `test_matrix_hardening.py` 对比排他轮班、稀疏独立流与同步群控，验证行程下界和短样本熵。
-- `test_ingest_hardening.py` 验证屏宽归一、WebSocket 断连和异构小屏网关时长。
-- `test_capture.py` 通过本地 WebSocket 检查只读录制、自动报告、取消保存和断流处理。
+- TypeScript 启用严格检查，ESLint 不允许警告。Vitest 核对 API 路径与请求体、请求取消、写操作不自动重试、归档排序与配对、实时槽位进度、报告筛选不改分、14 项公式实验的边界与交互。
+- 手机测试覆盖五轮校时、WebSocket 断线与重连、指令切换、合并事件时间戳、原生桥与接触半径回退、多指及 `pointercancel` 复位、跨批上传、录制设置和自然样本计数。刷卡和聊天场景可脱离采集 SDK 单独测试。
+- `npm run build` 先检查类型，再用 Vite 生成控制台和五个手机页面，另行打包独立脚本 `/sdk/arena-bridge.js`。`frontend/scripts/check-build.mjs` 按构建清单遍历依赖，检查入口外链与布局文件。每个手机入口的 JS 和 CSS 合计须小于 40 KiB（gzip），包括引用的 SDK 和动态模块，不得引入桌面 React 与 Ant Design 分包。核对并随源码提交 `web_dist/`，勿手动维护其中的哈希文件。
 
-## 2. 最终验收门禁（全部退出码必须为 0）
+开发时可先启动 `loom-arena serve`，在第二个终端进入 `frontend/` 执行 `npm run dev`。Vite 仅监听本机，代理 `/api` 与 `/ws` 到 `127.0.0.1:8790`。如后端在 8791，先执行 `$env:ARENA_PORT = "8791"`。正式回归使用 FastAPI 实际托管的构建产物。
 
-```bash
+## Python 与命令行
+
+在仓库根目录激活安装了 `.[dev]` 的环境。pytest 使用临时库、本机模拟接口与测试数据，不依赖硬件、浏览器或运行中的网关。下列命令中的自检和离线演示会向当前配置的库追加记录。验收历史库时先留存原记录标识与内容摘要。
+
+```powershell
 ruff check src tests
 mypy src
 pytest -v --cov=loom_arena --cov-report=term-missing
 loom-arena validate-config
 loom-arena validate-config --preset virtual
 loom-arena validate-config --preset cloth_web
+loom-arena eval-list
+loom-arena self-audit
 loom-arena demo-offline
 ```
 
-核心算法目录（`src/loom_arena/engine/`、`src/loom_arena/storage.py`、`src/loom_arena/ingest/`）行覆盖率要求 **≥ 85%**。
+全部命令都应返回 0，全仓覆盖率应高于 92%，体能核心至少 95%。考卷清单应有六套体能卷和四套行为及审查卷。演示命令会追加三份明确标注来源的记录，在 `artifacts/<时间>_demo/` 写入两组 HTML、JSON 以及 `arena_diff.html`。
 
-## 3. `loom-arena demo-offline` 实测产物核验
+自检要求捕获 8/8、正常通过 2/2、误报 0、未决 0。记录 `holdout_source`，样本不足时的合成留出不能计为真人实测。若库中已有足够的真人滑动，判定取决于该批数据。未全通过时命令返回 1，保留逐例证据复查，不可清库、改名或换掉不利样本来得到通过。
 
-执行 `loom-arena demo-offline` 后，确认在 `artifacts/` 下自动生成：
-1. `naive_round_robin` 报告：`arena_report.json` + `arena_report.html`（Verdict 必须为 `HIGH_RISK`）。
-2. `burst_randomized` 报告：`arena_report.json` + `arena_report.html`（风险分明显低于前者，尤其是 L2/L3）。
-3. 对比报告：`arena_diff.html`（清晰列出各项风险分改善量）。
+## 体能链与存量数据
+
+- `test_physical_geometry.py`、`test_physical_gateway.py`、`test_physical_runner.py` 核对四角投影往返、退化拒绝、时钟、静默归因、真实槽位尺寸下的时长夹紧、虚拟和实体驱动隔离、手机断线、连点及接力。模拟网关只验证协议与保护分支。
+- `test_physical_metrics.py`、`test_self_audit.py` 检查规划偏移隔离、细采样 Fréchet、背隙、触控完整性、延迟回归、机手配对与已知异常。检查缺失样本、来源标签变化与混淆矩阵，不能按故障名称直接给判定。
+- `test_registry.py`、`test_exam_api.py`、`test_exam_cli.py` 覆盖考卷校验与筛选、发考和结果归档。另用 `loom-arena eval-run --exam quick_check --mode demo --output artifacts/smoke` 生成体能报告，再用 `loom-arena eval-run --replay artifacts/smoke/physical_report.json` 重算。比较两份 JSON 时检查旧编号保留、新结果单独入库、重算标明内部参考。
+- `test_exam_storage.py` 与旧库回归测试应反复打开旧版 schema 并验证原始会话、触控、事件与报告仍可读取。对实际使用的历史库单独核对迁移前后原有记录的键和内容，允许新增记录。用只读连接运行 `PRAGMA integrity_check` 应仅返回 `ok`，`PRAGMA foreign_key_check` 应返回零行。完整性检查不能代替历史内容比对。
+
+## 评分不能放宽
+
+- `test_scorer_and_adversarial_proof.py` 用未参与训练的另一批合成参考动作做独立自测，要求 `PASS` 且总分不超过 35。机械滑动、固定点击、八机轮换的对照组必须 `HIGH_RISK` 且总分至少 70，每层都要查出问题。各项贡献之和必须等于总分。
+- `test_console.py` 只改名字、策略和来源标签，再次比较，分项和结论不能改变。合成参考卷不能设为默认真人卷，机器考卷不能占用参考位置。
+- `test_layer1_micro.py`、`test_micro_hardening.py` 核对滑动顿挫、8 Hz 微颤、边界堆积、双指交叠、击键距离、原生接触面积、采样抖动、五折标定和方差坍缩。
+- `test_layer2_session.py`、`test_session_hardening.py` 核对固定节拍、交替选择、阅读时间、状态转移、弹窗反应和只有页面事件时的处理。
+- `test_layer3_matrix.py`、`test_matrix_hardening.py` 区分排他轮班、同步、稀疏独立操作和不同时间的多次录制。核对重叠、随机平移、距离耗时、近远组和换机顺序。
+- `test_red_probe_and_e2e.py` 要求默认示例分段轮换的总风险比顺序轮换降低超过 15 分，节奏与多机项分别降低超过 10 分。报告中必须标明 `synthetic_reference`。
+
+## 兼容性与网页
+
+- `test_web_dist.py` 与 `test_server_and_cloth_api.py` 从实际 HTML 读取依赖地址，再通过 FastAPI 请求脚本、样式、布局与 SDK。核对本地资源和缓存策略，模拟缺少构建产物时页面应返回 503 和中文构建提示，健康检查与 API 仍可用。
+- `test_config_and_storage.py`、`test_console.py` 验证工作区覆盖、旧四表库升级、改名和默认项重启持久化、删除保护、JSONL 回放、来源限制。
+- `test_server_and_cloth_api.py`、`test_ingest_hardening.py`、`test_stroke_and_virtual_bridge.py` 和 `test_capture.py` 验证手机页面、中立事件、时钟、断线、跨批触控、干扰注入、舞台消息、旁路只读和提前停止。
+- `test_mobile.py`、`test_exam_api.py` 核对五轮同步、槽位占用、逐题指令、触控批次、反馈和断线处理。局域网可以上传手机采集数据，不能发考、遥控、修改配置、删除或读取管理结果。
+- `test_console.py`、`test_lesson_health.py`、`test_behavioral_health.py` 核对局域网二维码、离线提示、行为探针拒绝实体驱动、任务互斥、十四节公式课、真人样本缺口与溯源等级。
+- `test_report_and_diff.py`、`test_physical_report.py`、`test_physical_charts.py`、`test_joint.py` 核对离线安全策略、SVG/XML、无外链、极端值、两套差值方向、来源警示和联考缺项。
+
+## 真实浏览器另跑一次
+
+准备好本地 Chrome，安装可选的 Python 测试依赖，然后从仓库根目录依次运行脚本。它们各自启动临时本机端口上的真实 FastAPI 服务和内存库，通过 Playwright 调用本机 Chrome，退出时回收服务和浏览器。无需另开 Vite 或连接机架。
+
+```powershell
+python -m pip install -e ".[browser]"
+python scripts/check_unified.py
+python scripts/check_console.py
+```
+
+两个脚本都应返回 0。核对浏览器控制台和页面错误为零，无外部资源请求。`check_unified.py` 还核对 WebSocket 目标，截图与下载在 `output/playwright/unified/`。重点检查以下路径。
+
+1. 确认「考试工作台」「考卷档案」「公式实验室」三个主入口与 14 节公式。在模拟手机录制之前运行「考官自检」，混淆矩阵应显示捕获 8/8、正常通过 2/2、误报 0 和「合成留出」。点「捕获」筛出 8 例。
+2. 在「连接手机」解码屏幕上实际显示的二维码。390 × 844 手机视口打开 `/mobile`，看到 5/5 轮和 RTT。电脑遥控切到 `/puppet/`，点「前往人手同卷挑战」。按目标派发浏览器指针动作，20 题应有 22 笔、20 次反馈动画及归档结果。
+3. 从「录真人标准卷」切到自然录制。完成 20 次长拖刷卡、3 句聊天和 1 次干扰处理，检查手机折叠清单与电脑进度。清单只统计动作，不出现强制节拍。保存并设为默认标准卷，执行「仿人考」的「离线模拟」，核对互动诊断和原始报告。
+4. 同卷再跑两次「离线快速体验」。在「考卷档案」分别勾选两份机器卷与一组机手记录，生成前后对比和机手同卷对照。用浏览器离线打开体能报告、前后对比、机手对照与综合联考总单，核对六张体能图、溯源横幅和报告内容。
+
+`check_console.py` 另测 `/cloth/` 首页与录制、环境状态、进度轮询、样本缺口、复制摘要、下载、行为对比、切课和键盘调节实验、改名与删除、390 像素窄屏无横向溢出。截图在 `output/playwright/`。
+
+另用 `loom-arena serve` 启动日常配置，打开终端打印的本机地址，在浏览器开发者工具检查控制台、网络和窄屏布局。断开外网时保留本机服务和测试局域网，刷新各页，确认二维码、图标、公式与图表均可用。手工开考会在当前库写入记录，结束后按 Ctrl+C 关闭服务。
+
+浏览器模拟指针不能证明原生接触椭圆、真实人手分布、实际局域网时延或机械精度。实机验收需另在可信局域网核对当前网卡、槽位、屏幕方向和端口，检查实际驱动与抬笔状态。未接真实 Weaver、舞台或设备时分别注明未测。

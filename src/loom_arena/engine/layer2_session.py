@@ -1,4 +1,4 @@
-"""Compute per-session features without bridging the gaps between accounts."""
+"""各会话分别算刷屏节奏，不能把两个账号之间的空档当成阅读时间。"""
 
 import itertools
 from collections import Counter, defaultdict
@@ -26,7 +26,7 @@ def timing(intervals: list[float]) -> dict[str, Any]:
         float(z[:-lag] @ z[lag:] / (z @ z)) if not periodic else 0.0 for lag in range(1, lags + 1)
     ]
     q = n * (n + 2) * sum(r * r / (n - i) for i, r in enumerate(acf, 1))
-    # A constant clock is deterministic. Report the degeneracy alongside the limiting alarm.
+    # 间隔恒定时相关系数无定义。单独标记固定节拍，避免误报为没有周期。
     buckets = np.floor(np.cumsum([0.0, *intervals]) / 5)
     counts = np.unique(buckets, return_counts=True)[1]
     fano = max(0, float(counts @ counts / counts.sum() - counts.sum() / (buckets[-1] + 1)))
@@ -118,6 +118,7 @@ def session_features(sample: Sample, cfg: Analysis, reference: Array | None = No
         times = [e.ts_ms for e in ordered if e.event_type in DECISION_EVENTS]
         raw = sorted(starts[sid])
         out.values["iai_sec"].extend((np.diff(raw) / 1000).tolist())
+        # 打十个字只发出一条消息。优先比较决定之间的等待，不让打字节拍淹没刷屏节奏。
         intervals = (np.diff(times or raw) / 1000).tolist()
         out.values["decision_iai_sec"].extend(intervals)
         row = timing(intervals)
@@ -185,7 +186,7 @@ def session_features(sample: Sample, cfg: Analysis, reference: Array | None = No
             fast_reaction=bool(np.median(popup) < 280 or (len(popup) > 1 and cv(popup) < 0.12)),
         )
     m["popup_status"] = "ok" if popup else "not_applicable"
-    # Keep the fixed five-lag SVG axis even when sessions use different test orders.
+    # 统计检验按样本数选阶，展示时统一画前五拍。
     acfs = [r["acf"][:5] for r in summaries if "acf" in r]
     out.chart.update(
         acf=np.mean(acfs, axis=0).tolist() if acfs else [],

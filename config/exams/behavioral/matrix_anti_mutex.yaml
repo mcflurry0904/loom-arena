@@ -1,0 +1,12 @@
+id: matrix_anti_mutex
+kind: behavioral
+title: 八机矩阵抗风控综合大考
+purpose: 优先旁路记录真实 Weaver 巡航，核对多机同时活动、空移耗时、换槽顺序与会话节律。
+difficulty: 进阶
+scenarios: [八机矩阵, capture, gateway, sim_local]
+seconds: 600
+focus:
+  - L3 跨机触控重叠率与互斥显著性
+  - 槽位距离与空移耗时下界
+  - 槽位转移熵与连续操作次数
+  - 长会话节律漂移

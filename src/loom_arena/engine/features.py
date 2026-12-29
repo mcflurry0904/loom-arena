@@ -1,4 +1,4 @@
-"""Shared numeric primitives and per-stroke descriptors."""
+"""把每次滑动换算到同一屏宽和采样节拍，再比较速度、转弯和细小摆动。"""
 
 import math
 from collections import defaultdict
@@ -15,7 +15,7 @@ from ..models import LayerResult, Session, TouchStroke, UiEvent
 
 Array = NDArray[np.float64]
 EPS = 1e-9
-# Keep the model input stable when adding diagnostic measurements.
+# 模型只看这八项，设备采样间隔的抖动另列，避免偷偷改变模型输入。
 SWIPE_VECTOR = (
     "ldlj",
     "tremor_psd_ratio",
@@ -83,9 +83,9 @@ def swipe_features(
     duration = float(t[-1])
     if len(t) < 6 or not 0.08 <= duration <= 60:
         return None
-    # Preserve duplicate sample times here, before interpolation erases jitter.
+    # 先记下原始采样抖动，去重和插值后就看不出来了。
     raw_dt_cv = cv(np.diff(data[:, 2]))
-    # Scale to a common viewport before comparing CSS pixels and virtual pixels.
+    # 同样划过半屏，小手机和虚拟大屏都按 540 像素计算。
     xy = data[idx, :2] * (1080 / width)
     grid = np.arange(0, duration + 1e-10, 1 / 60)
     raw = np.asarray(PchipInterpolator(t, xy, axis=0)(grid), dtype=float)
@@ -115,8 +115,9 @@ def swipe_features(
     if peak < 1e-3:
         return None
     jerk = np.sum(jrk**2, axis=1)
+    # LDLJ 先抵消时长和速度尺度的影响，同一动作越平滑，结果越大。
     ldlj = -math.log(duration**3 * trapezoid(jerk, grid) / peak**2 + EPS)
-    # Signed normal residual from a cubic trend in cumulative arc length.
+    # 减去整体弧线，只看手指向左右偏了多少，保留方向以免把频率翻倍。
     dif = np.diff(path, axis=0)
     length = np.linalg.norm(dif, axis=1)
     arc = np.r_[0.0, np.cumsum(length)]

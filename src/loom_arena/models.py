@@ -1,4 +1,4 @@
-"""Wire contracts and analysis output. All timestamps are epoch milliseconds."""
+"""手机、舞台和评分报告共用的数据格式。时间戳统一用从 Unix 纪元起算的毫秒数。"""
 
 import json
 import time
@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator,
 Id = Annotated[str, Field(min_length=1, max_length=128)]
 Scene = Literal["swipe_deck", "chat_dm", "mixed"]
 Source = Literal["recorded_human", "synthetic_reference", "gateway_probe", "sim_probe"]
+Provenance = Literal["production_live", "virtual_stage", "probe_or_synthetic_ref"]
 Box = tuple[float, float, float, float]
 Point = tuple[float, float, float, float | None, float | None, float | None]
 Status = Literal["ok", "insufficient_data", "not_applicable"]
@@ -158,6 +159,11 @@ class TuningHint(Model):
 
 class ArenaReport(Model):
     version: str = "0.1.0"
+    # Historical snapshots carry no independent evidence of the recording channel.
+    provenance: Provenance = "probe_or_synthetic_ref"
+    banner: str = "内部联调参考 · 历史快照缺少采集链证据，请重新分析原始记录"
+    health: dict[str, Any] = {}
+    exam_id: str = ""
     created_at_ms: float = Field(default_factory=now_ms)
     baseline: Run
     candidate: Run

@@ -1,0 +1,17 @@
+id: quick_check
+kind: physical
+title: 装机 30 秒速检
+purpose: 换机或移动夹具后，先用四角与中心检查偏移，再试两条正交滑动和两档按压。
+difficulty: 基础
+scenarios: [装机校准, virtual_stage, puppet_phone, human_mirror, offline_replay]
+seconds: 30
+steps:
+  - {label: 轻点左上, module: grid_accuracy, start: [0.15, 0.15]}
+  - {label: 轻点右上, module: grid_accuracy, start: [0.85, 0.15]}
+  - {label: 轻点中心, module: grid_accuracy, start: [0.50, 0.50]}
+  - {label: 轻点左下, module: grid_accuracy, start: [0.15, 0.85]}
+  - {label: 轻点右下, module: grid_accuracy, start: [0.85, 0.85]}
+  - {label: 向上滑, module: swipe_fidelity, start: [0.50, 0.76], end: [0.50, 0.24], duration_ms: 850}
+  - {label: 向右滑, module: swipe_fidelity, start: [0.18, 0.50], end: [0.82, 0.50], duration_ms: 500}
+  - {label: 短按 85 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 85}
+  - {label: 按住 200 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 200}
