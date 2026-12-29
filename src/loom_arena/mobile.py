@@ -16,6 +16,7 @@ from .console import Desk, local_only
 from .exams.registry import get_exam
 from .models import now_ms, uid
 from .physical.clock_sync import CLOCK_ROUNDS, estimate_clock
+from .physical.report import write_report
 from .physical.runner import run_exam
 from .physical.schemas import Data, Mode, RawTouchEvent
 from .physical.sources.puppet_web import PuppetPhone
@@ -232,7 +233,11 @@ class Phones:
                 phones={k: d.phone for k, d in devices.items()},
                 notify=notify,
             )
+            job.update(phase="grading")
             await asyncio.to_thread(desk.db.save_exam, result)
+            await asyncio.to_thread(
+                write_report, result, desk.cfg.arena.artifacts_dir / result.run_id
+            )
             job.update(phase="done", run_id=result.run_id, verdict=result.overall_status)
         except Exception as exc:
             logging.getLogger(__name__).exception("体能考已中止")

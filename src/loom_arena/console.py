@@ -20,6 +20,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import Field, StringConstraints
 
 from .config import ArenaConfig, Config, load_strategy
+from .engine.health import valid_swipes
+from .exams.registry import apply_scenario
 from .ingest.capture import record
 from .models import ArenaReport, Id, Run, uid
 from .storage import SessionStore
@@ -40,6 +42,8 @@ class Exam(Config):
     candidate: Id | None = None
     previous: Id | None = None
     name: Name | None = None
+    exam_id: Literal["", "feed_scroll_audit", "chat_typing_audit", "matrix_anti_mutex"] = ""
+    weaver_port: int | None = Field(default=None, ge=1, le=65535)
     duration: int = Field(default=60, ge=1, le=3600)
     actions: int = Field(default=24, ge=1, le=500)
     strategy: Literal["naive_round_robin", "burst_randomized"] = "naive_round_robin"
@@ -180,6 +184,8 @@ class Desk:
                 job["previous"] = job["candidate"]
                 await self.probe(exam, "burst_randomized", "示例 · 分段轮换")
             elif exam.mode == "capture":
+                capture_cfg = self.cfg.model_copy(deep=True)
+                apply_scenario(capture_cfg, exam.exam_id)
                 run = Run(
                     name=exam.name or "旁路录制",
                     role="loom_candidate",
@@ -188,12 +194,13 @@ class Desk:
                 job["candidate"] = run.run_id
                 await record(
                     self.db,
-                    self.cfg,
+                    capture_cfg,
                     run,
                     exam.duration,
                     None,
                     lambda: job.update(phase="running", start=monotonic()),
                     self.stop,
+                    weaver_port=exam.weaver_port,
                 )
             elif exam.mode in ("sim_local", "gateway"):
                 await self.probe(
@@ -205,7 +212,7 @@ class Desk:
             job["phase"] = "grading"
             for rid in (job["previous"], job["candidate"]):
                 if rid:
-                    await asyncio.to_thread(self.grade, job["baseline"], rid)
+                    await asyncio.to_thread(self.grade, job["baseline"], rid, exam.exam_id)
             job["phase"] = "done"
         except Exception:
             logging.getLogger(__name__).exception("考场任务未完成")
@@ -224,6 +231,7 @@ class Desk:
         from .red_probe.runner import run_probe
 
         cfg = self.cfg.model_copy(deep=True)
+        apply_scenario(cfg, exam.exam_id)
         cfg.probe.mode = "gateway" if exam.mode == "gateway" else "sim_local"
         cfg.probe.actions_per_slot = self.job["target"]
         if exam.mode == "demo":
@@ -232,10 +240,10 @@ class Desk:
         self.job.update(candidate=rid, phase="running", start=monotonic())
         await run_probe(self.db, cfg, load_strategy(strategy, self.path), run_id=rid, name=name)
 
-    def grade(self, baseline: str, candidate: str) -> None:
+    def grade(self, baseline: str, candidate: str, exam_id: str = "") -> None:
         from .engine.analyzer import analyze
 
-        self.db.remember(analyze(self.db, baseline, candidate, self.cfg.analysis))
+        self.db.remember(analyze(self.db, baseline, candidate, self.cfg.analysis, exam_id))
 
 
 def install(
@@ -260,7 +268,11 @@ def install(
 
     @api.get("/library")
     async def library() -> dict[str, Any]:
-        return await asyncio.to_thread(db.library, set(online))
+        result = await asyncio.to_thread(db.library, set(online))
+        rid = result["default"]
+        if rid:
+            result["valid_swipes"] = await asyncio.to_thread(valid_swipes, db, rid)
+        return result
 
     @api.get("/environment")
     async def check() -> dict[str, Any]:
@@ -279,13 +291,14 @@ def install(
         }
 
     @api.get("/qr")
-    def qr(host: str, run_id: str) -> Response:
-        if (
-            host not in phone_hosts(cfg.arena.host)
-            or db.get_run(run_id).baseline_source != "recorded_human"
+    def qr(host: str, run_id: str | None = None) -> Response:
+        if host not in ["127.0.0.1", *phone_hosts(cfg.arena.host)] or (
+            run_id and db.get_run(run_id).baseline_source != "recorded_human"
         ):
             raise HTTPException(400, "请选择当前电脑的局域网地址和真人卷。")
-        link = f"http://{host}:{cfg.arena.port}/mobile?" + urlencode({"run_id": run_id})
+        link = f"http://{host}:{cfg.arena.port}/mobile"
+        if run_id:
+            link += "?" + urlencode({"run_id": run_id})
         data = io.BytesIO()
         segno.make_qr(link).save(data, kind="png", scale=6, dark="#111827", light="#fff")
         return Response(data.getvalue(), media_type="image/png")
@@ -293,7 +306,9 @@ def install(
     @api.get("/activity")
     async def activity(run_id: str) -> dict[str, Any]:
         await asyncio.to_thread(db.get_run, run_id)
-        return await asyncio.to_thread(db.activity, run_id, set(online))
+        data = await asyncio.to_thread(db.activity, run_id, set(online))
+        data["valid_swipes"] = await asyncio.to_thread(valid_swipes, db, run_id)
+        return data
 
     @api.patch("/runs/{rid}")
     async def edit(rid: str, body: Edit) -> None:

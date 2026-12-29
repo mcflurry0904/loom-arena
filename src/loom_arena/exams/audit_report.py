@@ -25,12 +25,12 @@ def audit_html(report: AuditReport) -> str:
 th,aside{{background:#F7F8FA}}aside{{border-left:4px solid #2563eb;padding:12px}}
 table{{border-collapse:collapse;width:100%}}td,th{{text-align:left;padding:9px;border-bottom:1px solid #E5E7EB}}
 .ok{{color:#08764e}}.bad{{color:#b42318}}pre{{white-space:pre-wrap;overflow-wrap:anywhere}}summary{{cursor:pointer}}</style>
-<h1>考官自检 · {escape(report.verdict)}</h1><aside><b>评测溯源诚实横幅</b>　{escape(report.banner)}<br>留出来源　{escape(report.holdout_source)}</aside>
+<main><h1>考官自检 · {escape(report.verdict)}</h1><aside><b>评测溯源诚实横幅</b>　{escape(report.banner)}<br>留出来源　{escape(report.holdout_source)}</aside>
 <h2>捕获 {matrix["tp"]}/8　误报 {matrix["fp"]}/2</h2>
 <table><tr><th>真实类别</th><th>触发告警</th><th>通过或漏检</th><th>待复核</th></tr>
 <tr><td>故障</td><td>{matrix["tp"]}</td><td>{matrix["fn"]}</td><td>计入漏检</td></tr>
 <tr><td>正常</td><td>{matrix["fp"]}</td><td>{matrix["tn"]}</td><td>{matrix["inconclusive"]}</td></tr></table>
-<ul>{notes}</ul><table><tr><th>样本</th><th>真值</th><th>判定</th><th>依据</th></tr>{"".join(rows)}</table></html>"""
+<ul>{notes}</ul><table><tr><th>样本</th><th>真值</th><th>判定</th><th>依据</th></tr>{"".join(rows)}</table></main></html>"""
 
 
 def write_audit(report: AuditReport, directory: Path) -> Path:

@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from . import __version__
 from .config import ArenaConfig, Config, Popup, load_config
 from .console import install, local_only
+from .exam_api import install_exams
 from .ingest.stroke_assembler import StrokeAssembler
 from .mobile import install_mobile
 from .models import Batch, Run, Session, now_ms, uid
@@ -88,6 +89,7 @@ def create_app(
     app = FastAPI(lifespan=lifespan)
     desk = install(app, cfg, db, online, config_path)
     app.state.phones = install_mobile(app, desk)
+    install_exams(app, desk)
     app.state.store = db
     app.add_middleware(
         CORSMiddleware,

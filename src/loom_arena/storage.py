@@ -47,6 +47,10 @@ CREATE TABLE IF NOT EXISTS exam_results(
  exam_id TEXT NOT NULL, mode TEXT NOT NULL, title TEXT NOT NULL, created REAL NOT NULL,
  verdict TEXT NOT NULL, provenance TEXT NOT NULL, report TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS exam_recent ON exam_results(kind,exam_id,created DESC);
+CREATE TABLE IF NOT EXISTS capture_traces(
+ run_id TEXT REFERENCES runs ON DELETE CASCADE,
+ stroke_id TEXT PRIMARY KEY REFERENCES touch_strokes ON DELETE CASCADE,
+ trace_id TEXT NOT NULL);
 """
 
 
@@ -106,6 +110,21 @@ class SessionStore:
             if not row:
                 raise KeyError(run_id)
             return Run(**_decode(row))
+
+    def record_traces(self, rid: str, traces: dict[str, str]) -> None:
+        with self.lock, self.db:
+            self.db.executemany(
+                "INSERT INTO capture_traces VALUES(?,?,?)",
+                [(rid, sid, tid) for sid, tid in traces.items()],
+            )
+
+    def verified_traces(self, rid: str) -> dict[str, str]:
+        with self.lock:
+            return dict(
+                self.db.execute(
+                    "SELECT stroke_id,trace_id FROM capture_traces WHERE run_id=?", (rid,)
+                )
+            )
 
     def list_runs(self) -> list[dict[str, Any]]:
         with self.lock:

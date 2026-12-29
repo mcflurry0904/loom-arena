@@ -8,6 +8,11 @@ export const esc = value => String(value).replace(/[&<>"']/g, c =>
   ({"&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;"})[c]);
 
 const paths = {
+  target:"M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0M12 1v5m0 12v5M1 12h5m12 0h5M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0",
+  audit:"M12 2l8 3v6q0 7-8 11-8-4-8-11V5zM8 11l3 3 5-5",
+  matrix:"M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+  chat:"M3 4h18v13H9l-6 4zM7 9h10M7 12h6",
+  feed:"M4 3h16v5H4zM4 12h16v9H4zM8 16h8",
   open:"M14 4h6v6m0-6L10 14M10 5H4v15h15v-6",
   play:"M6 4l13 8-13 8z", plus:"M12 4v16M4 12h16",
   phone:"M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2M11 18h2",

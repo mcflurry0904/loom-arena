@@ -53,10 +53,17 @@ def analyze(
     thresholds = cfg.verdict_thresholds
     # 只有在分数和权重已确定后，报告才按考卷整理证据、核对采集渠道。
     level, banner = provenance(baseline, candidate, test)
+    health = sample_health(exam_id, baseline, b1, test, c1, c2, c3, ml, cfg)
+    if level == "virtual_stage" and test.strokes:
+        traces = store.verified_traces(candidate_id)
+        if traces and set(traces) == {s.stroke_id for s in test.strokes}:
+            level = "production_live"
+            banner = "实战级验收 · Weaver 旁路逐笔核验与真人标准卷。触控来自虚拟舞台，不含硬件验收"
+            health["weaver_traces"] = traces
     return ArenaReport(
         provenance=level,
         banner=banner,
-        health=sample_health(exam_id, baseline, b1, test, c1, c2, c3, ml, cfg),
+        health=health,
         exam_id=exam_id,
         baseline=baseline,
         candidate=candidate,

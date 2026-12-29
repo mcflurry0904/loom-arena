@@ -1,4 +1,4 @@
-"""只读订阅舞台。使用舞台实测时间戳，不用本机收到消息的时间补齐。"""
+"""只读订阅舞台。旧舞台缺少源时间时抑制同包的近零间隔运动帧。"""
 
 import asyncio
 import json
@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, PositiveInt, ValidationError
 from websockets.exceptions import WebSocketException
 
 from ..config import ArenaConfig
-from ..models import Session, TouchPoint
+from ..models import Session, TouchPoint, now_ms
 from ..storage import SessionStore
 from .stroke_assembler import StrokeAssembler
 from .virtual_scene_model import VirtualSceneModel
@@ -60,6 +60,7 @@ class VirtualStageBridge:
         self.scenes = {s.slot_id: VirtualSceneModel(s) for s in sessions}
         self.assembler = StrokeAssembler()
         self.stroke_count = 0
+        self.fallback_samples: dict[tuple[str, int], float] = {}
         # 主动探针每个动作都要等触控回执，旁路录制不发动作也不用等。
         self.received = {key: asyncio.Queue[str]() for key in self.scenes} if track_receipts else {}
 
@@ -74,10 +75,17 @@ class VirtualStageBridge:
                 return
             slot = slot_id or data["slot_id"]
             scene = self.scenes[slot]
+            stamp = data.get("ts_ms")
+            if stamp is None:
+                stamp = now_ms()
+                key = (slot, data["pointer_id"])
+                if data["action"] == "move" and stamp - self.fallback_samples.get(key, 0) < 4:
+                    return
+                self.fallback_samples[key] = stamp
             point = TouchPoint(
                 session_id=scene.session.session_id,
                 pointer_id=data["pointer_id"],
-                ts_ms=data["ts_ms"],
+                ts_ms=stamp,
                 action=data["action"],
                 x_px=data["u"],
                 y_px=data["v"],

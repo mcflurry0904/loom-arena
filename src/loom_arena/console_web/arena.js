@@ -1,19 +1,22 @@
 import { $, api, attempt, copy, date, demo, dialog, display, enc, esc, heading, human,
   icon, label, machine, poll, prefix, query, status, toast, view } from "./shared.js";
-import { examPage, progressPage, recordPage } from "./forms.js";
+import { connectPhones, createHuman, examPage, mlStatus, mobileEntry, phonePanel,
+  progressPage, recordPage } from "./forms.js";
+import { physicalPage, examLibrary, examCompare } from "./physical.js";
 
-let cfg, library, controller, params;
+let cfg, library, controller, params, papers;
 const run = id => library.runs.find(r=>r.run_id===id);
 const running = job => job.id&&!["failed","done"].includes(job.phase);
-const record = `<a class="button" href="#record">${icon("phone")}录真人标准卷</a>`;
-const exam = `<a class="button primary" href="#exam">${icon("play")}给机器考试</a>`;
+const record = `<a class="button" href="#record?new=1">${icon("phone")}录真人标准卷</a>`;
+const exam = `<a class="button" href="#exam">${icon("play")}给机器考试</a>`;
+const physical = `<a class="button primary" href="#physical">${icon("target")}体能速检</a>`;
 const action = (key,title,id,cls="link") => `<button class="${cls}" data-action="${key}" data-id="${esc(id)}">${title}</button>`;
 const verdicts={PASS:"偏差较小",WARN:"值得复核",HIGH_RISK:"偏差明显",insufficient_data:"暂不评分"};
 const reportLink = r => "#report?"+query({candidate:r.run_id,baseline:r.report.baseline});
 const selectLink = r => "#analyze?"+query({candidate:r.run_id});
 const recordLink = r => "#record?"+query({id:r.run_id});
 const more = r => `<button class="icon" data-action="more" data-id="${esc(r.run_id)}" aria-label="管理 ${esc(display(r))}">${icon("more")}</button>`;
-const tabs=["全部","真人标准卷","机器考卷","合成参考卷"];
+const tabs=["全部","真人标准卷","机器行为卷","合成参考卷","体能卷","人手同卷","考官自检"];
 function table(runs) {
   if (!runs.length) return `<div class="empty">${icon("folder")}<h3>这里还没有考卷</h3>
     <p>录一份真人标准卷，或用合成数据先看看完整报告。</p><div class="tools">${record}${demo}</div></div>`;
@@ -36,21 +39,27 @@ function table(runs) {
 function home(signal) {
   const ref=run(library.default);
   view.innerHTML=`<div id="resume"></div><section class="hero">
-    <div><h1>考场总览</h1><p>用同一把尺子，比较机器和真人的动作与节奏。</p>
-    <div class="tools">${record}${exam}</div></div>
+    <div><h1>Loom 统一考场</h1><p>先检查落点、轨迹与时序，再对照真人动作和多机节奏。</p>
+    <div class="tools">${physical}${exam}${record}</div></div>
     <img src="/console/rack.svg" alt="八台手机上的点击与滑动示意图"></section>
     <section aria-label="考场环境" class="strip">
     <div class="check" id="stage"></div><div class="check" id="gateway"></div>
     <div class="check"><div class="row"><div class="label">${icon("paper")}默认真人标准卷</div>
-      ${ref?(ref.stroke_count<20?status("建议补录","wait"):status("已设置","ok")):status("待设置","wait")}</div>
-      <p>${ref?`${esc(display(ref))} · ${ref.stroke_count} 次动作`:
+      ${ref?(library.valid_swipes<20?status("ML 待补录","wait"):status("ML 数量达标","ok")):status("待设置","wait")}</div>
+      <p>${ref?`<a href="${recordLink(ref)}">${esc(display(ref))}</a>`:
         `<a href="#library?tab=1">从考卷库选择</a>，或用手机录一份`}</p></div>
     </section>
+    <div class="split station"><div class="panel">
+      <h2>扫码连接手机</h2><div id="entry"></div>
+    </div>${phonePanel}</div>
     <div class="title"><h2>最近考卷</h2><div class="tools">
     <button class="icon" data-action="refresh" aria-label="刷新考场">${icon("refresh")}</button>
     <a class="label" href="#library">全部考卷 ${icon("next")}</a></div></div>
     <div class="sheet">${table(library.runs.slice(0,5))}</div>
     ${library.runs.length?`<div class="title"><small>示例使用合成参考卷，不影响默认真人卷。</small>${demo}</div>`:""}`;
+  if(ref) $(".check:last-child").insertAdjacentHTML("beforeend",mlStatus(library.valid_swipes));
+  mobileEntry(cfg);
+  connectPhones(signal);
   function connection(id,title,state,hint) {
     const el=$("#"+id);
     const expanded=el.querySelector("details")?.open;
@@ -71,19 +80,28 @@ function home(signal) {
   update();
   poll(signal,()=>api("environment"),update,12000);
   poll(signal,()=>api("jobs"),job=>{
-    $("#resume").innerHTML=running(job)?`<div class="banner">后台有一场考试在进行<a class="button" href="#progress?id=${enc(job.id)}">查看进度</a></div>`:"";
+    const section=job.mode==="physical"?"physical":"progress";
+    $("#resume").innerHTML=running(job)?`<div class="banner">后台有一场考试在进行<a class="button" href="#${section}?id=${enc(job.id)}">查看进度</a></div>`:"";
   },4000);
 }
 
-function collection() {
-  view.innerHTML=heading("考卷库","真人卷用作参考，机器卷用来评分。合成参考卷仅供演示。",record+exam)+
+function collection(signal) {
+  view.innerHTML=heading("考卷库","查看体能、机手同卷和行为报告，核对每次考试的采集来源。",
+    `<a class="button" href="#diff?compare=joint">${icon("paper")}综合联考总成绩单</a>`+record+exam)+
     `<div class="title"><div class="tabs">${tabs.map((t,i)=>`<button data-tab="${i}">${t}</button>`).join("")}</div>
-    <input type="search" id="filter" aria-label="搜索考卷" placeholder="搜索考卷名称"></div><div class="sheet" id="rows"></div>`;
+    <input type="search" id="filter" aria-label="搜索考卷" placeholder="搜索名称或编号"></div>
+    <div id="exam-archive"></div>
+    <div id="behavior-archive"><h2 class="behavior-title">行为与标准卷</h2><div class="sheet" id="rows"></div></div>`;
+  const archive=examLibrary(signal);
   let tab=Number(params.get("tab")||0);
+  if(!tabs[tab])tab=0;
   function filter(){
     const key=$("#filter").value.trim().toLowerCase();
+    $("#behavior-archive").hidden=tab>=4;
+    $("#exam-archive").hidden=tab>0&&tab<4;
+    archive(tab,key);
     const rows=library.runs.filter(r=>(!tab||tab===(machine(r)?2:human(r)?1:3))&&
-      (display(r)+" "+r.name).toLowerCase().includes(key));
+      (display(r)+" "+r.name+" "+r.run_id).toLowerCase().includes(key));
     $("#rows").innerHTML=key&&!rows.length?'<div class="empty">没有找到这份考卷，请试试其他名称。</div>':table(rows);
     document.querySelectorAll("[data-tab]").forEach(el=>el.setAttribute("aria-pressed",el.dataset.tab===String(tab)));
   }
@@ -157,6 +175,8 @@ async function summary(){
   const line=(a,b)=>old?points(a)+" → "+points(b):points(b);
   const labels={l1_micro:"手部动作",l2_session:"刷屏节奏",l3_matrix:"多机配合",ensemble_ml:"综合模型"};
   await copy([`${old?display(old.candidate)+" → ":""}${display(r.candidate)} · ${verdicts[r.verdict]}`,
+    old?old.banner+" → "+r.banner:r.banner,
+    ...(r.health?.gaps||[]),
     `${label(r.baseline)}：${display(r.baseline)}，本次 ${r.counts.strokes} 次动作`,
     "暴露风险分 "+line(old?.total_score,r.total_score),
     ...Object.entries(labels).map(([k,v])=>v+" "+line(old?.layers[k].score,r.layers[k].score)),
@@ -177,19 +197,25 @@ async function route(){
     else a.removeAttribute("aria-current");
   });
   try {
-    const [settings,data]=await Promise.all([cfg||api("settings"),api("library")]);
+    const [settings,data,exams]=await Promise.all([cfg||api("settings"),api("library"),papers||api("exams")]);
     if(signal.aborted)return;
     cfg=settings;
     library=data;
-    if (section==="library") collection();
-    else if (section==="exam"||section==="analyze"||section==="diff") examPage(section,library,cfg,params);
+    papers=exams;
+    if (section==="library") collection(signal);
+    else if (section==="physical") await physicalPage(signal,params,cfg);
+    else if (section==="exam"||section==="analyze"||section==="diff"){
+      examPage(section,library,cfg,params,papers);
+      if(section==="diff")examCompare(signal);
+    }
     else if (section==="progress") progressPage(signal,params.get("id"),cfg.slots.length);
     else if (section==="report"||section==="lessons") reportPage(section==="lessons",signal);
     else if (section==="record"){
       const r=run(params.get("id"));
-      if(r&&human(r)) recordPage(r,cfg,signal);
-      else {home(signal);modal("create");}
+      recordPage(r&&human(r)?r:null,cfg,signal,library);
+      if(params.has("new"))modal("create");
     } else home(signal);
+    if(signal.aborted)return;
     document.title=$("h1").textContent+" · Loom Arena";
     window.scrollTo(0,0);
   } catch(e) {
@@ -228,18 +254,20 @@ document.addEventListener("click",e=>{
   });
 });
 document.addEventListener("submit",e=>{
-  e.preventDefault();
   const form=e.target, button=e.submitter;
+  if(!["create","exam","rename","save"].includes(form.id))return;
+  e.preventDefault();
   const data=Object.fromEntries(new FormData(form));
   attempt(async()=>{
     if (data.name!==undefined && !data.name.trim()) throw Error("请填写备注名。");
     button.disabled=true;
     try {
       if (form.id==="create"){
-        const r=await api("/api/v1/runs","POST",{name:data.name.trim(),role:"human_baseline",baseline_source:"recorded_human"});
+        const r=await createHuman(data.name.trim());
         location.hash=recordLink(r);
       } else if (form.id==="exam"){
-        for (const key of ["actions","duration"]) if(key in data) data[key]=Number(data[key]);
+        if(!data.weaver_port)delete data.weaver_port;
+        for (const key of ["actions","duration","weaver_port"]) if(key in data) data[key]=Number(data[key]);
         await start(data);
       } else if(form.id==="save") await edit(params.get("id"),{...data,make_default:true});
       else if(form.id==="rename") await edit(form.dataset.id,data);
@@ -248,7 +276,7 @@ document.addEventListener("submit",e=>{
 });
 dialog.addEventListener("close",()=>{
   if(!dialog.open) dialog.replaceChildren();
-  if(location.hash==="#record"&&!dialog.open) history.replaceState(null,"","#home");
+  if(location.hash==="#record?new=1"&&!dialog.open) history.replaceState(null,"","#record");
 });
 $("[data-icon]").outerHTML=icon("open");
 window.addEventListener("hashchange",route);

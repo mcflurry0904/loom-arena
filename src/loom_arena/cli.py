@@ -3,7 +3,6 @@
 import asyncio
 import re
 import socket
-from datetime import datetime
 from math import isfinite
 from pathlib import Path
 from typing import Annotated
@@ -18,25 +17,40 @@ from .config import (
     resolve_arena_config_path,
     strategy_directory,
 )
+from .exam_cli import (
+    ConfigPath,
+    Port,
+    Preset,
+    behavior_exam,
+    catalog,
+    eval_diff,
+    eval_list,
+    eval_run,
+    self_audit,
+    timestamp,
+)
 from .ingest.capture import record as _capture
 from .models import ArenaReport, Run
 from .storage import SessionStore
 
 app = typer.Typer(no_args_is_help=True, pretty_exceptions_show_locals=False)
-ConfigPath = Annotated[Path | None, typer.Option("--config", "-c")]
-Preset = Annotated[str | None, typer.Option("--preset", "-p")]
+for command in (eval_list, eval_run, eval_diff, self_audit):
+    app.command()(command)
 
 
 @app.command()
 def validate_config(config: ConfigPath = None, preset: Preset = None) -> None:
-    """检查配置、预设和所有考试策略。"""
+    """检查配置、预设、考试策略和考卷库。"""
     cfg = load_config(config, preset)
     path = resolve_arena_config_path(config)
     names = [
         load_strategy(file.stem, path).name
         for file in sorted(strategy_directory(path).glob("*.yaml"))
     ]
-    typer.echo(f"OK {path} [{preset or 'default'}] :{cfg.arena.port} {', '.join(names)}")
+    total = len(catalog(path))
+    typer.echo(
+        f"OK {path} [{preset or 'default'}] :{cfg.arena.port} {', '.join(names)}  考卷 {total}"
+    )
 
 
 def _console_port(bind: str, ports: tuple[int, ...]) -> int | None:
@@ -101,6 +115,7 @@ def serve(
     local = "127.0.0.1" if bind == "0.0.0.0" else bind
     cfg.arena.host, cfg.arena.port = bind, listen_port
     typer.echo(f"考场控制台  http://{local}:{listen_port}/")
+    typer.echo(f"手机统一入口  http://{local}:{listen_port}/mobile")
     typer.echo(f"Cloth  http://{local}:{listen_port}/cloth/    SQLite  {cfg.arena.db_path}")
     uvicorn.run(
         create_app(cfg, config_path=config, open_browser=open_browser),
@@ -133,23 +148,28 @@ def replay(path: Path, config: ConfigPath = None) -> None:
         typer.echo(db.import_jsonl(path).run_id)
 
 
-def timestamp() -> str:
-    return datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-
-
 def report_run(
-    store: SessionStore, cfg: ArenaConfig, baseline: str, candidate: str, output: Path | None = None
+    store: SessionStore,
+    cfg: ArenaConfig,
+    baseline: str,
+    candidate: str,
+    output: Path | None = None,
+    exam: str = "",
 ) -> ArenaReport:
     from .engine.analyzer import analyze as compare_runs
     from .report.html_writer import score, write_html
     from .report.json_writer import write_json
 
-    report = compare_runs(store, baseline, candidate, cfg.analysis)
+    report = compare_runs(store, baseline, candidate, cfg.analysis, exam)
     name = re.sub(r"[^\w-]", "_", report.candidate.name)
     directory = output or cfg.arena.artifacts_dir / f"{timestamp()}_{name}"
     write_json(report, directory / "arena_report.json")
     write_html(report, directory / "arena_report.html")
     store.remember(report)
+    typer.echo(report.banner)
+    if report.health["gaps"]:
+        typer.echo("\n".join(report.health["gaps"]))
+        typer.echo(f"补录入口 {report.health['refill_url']}")
     typer.echo(f"{name}  {report.verdict}  {score(report.total_score)}  {report.baseline_source}")
     typer.echo(str(directory / "arena_report.html"))
     return report
@@ -174,11 +194,13 @@ def probe(
     mode: Mode | None = None,
     actions_per_slot: Annotated[int | None, typer.Option(min=1)] = None,
     baseline: str | None = None,
+    exam: str = "",
 ) -> None:
     """运行内置探针，选择离线模拟或空闲虚拟机柜。"""
     from .red_probe.runner import run_probe
 
     cfg = load_config(config, preset)
+    behavior_exam(cfg, exam, config)
     if mode:
         cfg.probe.mode = mode
     if actions_per_slot:
@@ -188,7 +210,7 @@ def probe(
         run = asyncio.run(run_probe(db, cfg, load_strategy(strategy, config)))
         typer.echo(f"{run.run_id}  {run.baseline_source}  strokes={len(db.strokes(run.run_id))}")
         if baseline:
-            report_run(db, cfg, baseline, run.run_id)
+            report_run(db, cfg, baseline, run.run_id, exam=exam)
 
 
 @app.command()
@@ -201,8 +223,10 @@ def capture(
     baseline: str | None = None,
     config: ConfigPath = None,
     preset: Preset = None,
+    exam: str = "",
+    weaver_port: Port = None,
 ) -> None:
-    """旁路录制虚拟舞台触控，全程只读。"""
+    """只读旁路录制。用 --weaver-port 核验巡航来源，--exam 选择行为专项。"""
     import httpx
     from websockets.exceptions import WebSocketException
 
@@ -211,19 +235,21 @@ def capture(
     if not 1 <= len(name.strip()) <= 128:
         raise typer.BadParameter("Expected 1 to 128 characters", param_hint="--name")
     cfg = load_config(config, preset)
+    behavior_exam(cfg, exam, config)
     run = Run(name=name.strip(), role="loom_candidate", baseline_source="gateway_probe")
     with SessionStore(cfg.arena.db_path) as db:
         _check_baseline(db, baseline)
         try:
-            count = asyncio.run(_capture(db, cfg, run, duration, slots))
+            count = asyncio.run(_capture(db, cfg, run, duration, slots, weaver_port=weaver_port))
         except* (httpx.HTTPError, WebSocketException, OSError) as exc:
             typer.echo(f"Capture failed: {exc.exceptions[0]}", err=True)
             raise typer.Exit(1) from exc
         typer.echo(f"{run.run_id}  {run.baseline_source}  strokes={count}")
         if baseline:
-            report_run(db, cfg, baseline, run.run_id)
+            report_run(db, cfg, baseline, run.run_id, exam=exam)
 
 
+@app.command("evaluate")
 @app.command()
 def analyze(
     baseline: Annotated[str, typer.Option()],
@@ -231,11 +257,13 @@ def analyze(
     config: ConfigPath = None,
     preset: Preset = None,
     output: Path | None = None,
+    exam: str = "",
 ) -> None:
     """比较标准卷和待测卷，导出 JSON 和单文件体检报告。"""
     cfg = load_config(config, preset)
+    behavior_exam(cfg, exam, config)
     with SessionStore(cfg.arena.db_path) as db:
-        report_run(db, cfg, baseline, candidate, output)
+        report_run(db, cfg, baseline, candidate, output, exam)
 
 
 def display_diff(old: ArenaReport, new: ArenaReport, html: Path | None) -> None:

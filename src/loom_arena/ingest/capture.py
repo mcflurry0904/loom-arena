@@ -19,6 +19,8 @@ async def record(
     slots: str | None,
     ready: Callable[[], None] | None = None,
     stop: asyncio.Event | None = None,
+    *,
+    weaver_port: int | None = None,
 ) -> int:
     import httpx
 
@@ -73,4 +75,10 @@ async def record(
                 raise
             # 命令行收到 Ctrl+C 时，保留已经抬手的动作，逐个结束会话。
             typer.echo("Interrupted, saving completed strokes.")
+    if weaver_port:
+        from .weaver import verify_capture
+
+        # Unavailable or incomplete evidence leaves the capture at virtual grade.
+        with suppress(httpx.HTTPError, OSError, KeyError, ValueError, TypeError, AttributeError):
+            await verify_capture(db, run.run_id, weaver_port)
     return bridge.stroke_count

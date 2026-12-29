@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-from ..config import resolve_arena_config_path
+from ..config import ArenaConfig, Mix, resolve_arena_config_path
 from ..physical.schemas import Exam
 
 PAPERS = {
@@ -57,6 +57,14 @@ def get_exam(exam_id: str) -> Exam:
     if exam is None:
         raise ValueError(f"未注册的考卷 {exam_id}")
     return exam
+
+
+def apply_scenario(cfg: ArenaConfig, exam_id: str) -> None:
+    """Configure data collection only. Call with the per-job copy of the config."""
+    if exam_id == "feed_scroll_audit":
+        cfg.probe.scenario_mix = Mix(swipe_deck=1, chat_dm=0)
+    elif exam_id == "chat_typing_audit":
+        cfg.probe.scenario_mix = Mix(swipe_deck=0, chat_dm=1)
 
 
 def list_exams(
