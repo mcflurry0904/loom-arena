@@ -26,6 +26,16 @@ def nav(page: Page, name: str) -> None:
     page.locator(f'nav a[href="#{name}"]').click()
 
 
+def close_drawer(page: Page) -> None:
+    page.get_by_role("dialog").locator(".ant-drawer-close").click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+
+
+def select_mode(page: Page, field: str, label: str) -> None:
+    page.locator(f".ant-select-selector:has({field})").click()
+    page.locator(".ant-select-dropdown:visible").get_by_text(label, exact=True).click()
+
+
 def draw(phone: Page, start, end, ms: int, steps: int = 20) -> None:
     """使用浏览器原生指针事件，含真实经过时间。"""
     mouse = phone.mouse
@@ -44,12 +54,16 @@ def draw(phone: Page, start, end, ms: int, steps: int = 20) -> None:
     mouse.up()
 
 
-def run_paper(page: Page, mode: str) -> None:
-    nav(page, "physical")
+def run_paper(page: Page) -> None:
+    page.get_by_text("体能考", exact=True).first.click()
     expect(page.locator("[data-exam]")).to_have_count(6)
     page.locator("[data-exam=puppet_human_mirror]").click()
-    page.locator("#physical-mode").select_option(mode)
+    select_mode(page, "#physical-mode", "离线快速体验")
     page.locator("#physical-start").click()
+    expect(page.get_by_role("dialog")).to_contain_text("逐笔回看")
+    page.get_by_text("原始报告", exact=True).click()
+    expect(page.frame_locator("#paper").locator("main")).to_contain_text("配对数")
+    close_drawer(page)
 
 
 def mirror(page: Page, phone: Page, db: SessionStore) -> Path:
@@ -62,14 +76,19 @@ def mirror(page: Page, phone: Page, db: SessionStore) -> Path:
             if (!f.hidden) window.flashes.push([f.textContent, getComputedStyle(f).animationName]);
         }).observe(f, {childList:true});
     }""")
-    run_paper(page, "human_mirror")
+    page.get_by_role("button", name="前往人手同卷挑战").click()
+    expect(page.locator("[data-exam=puppet_human_mirror]")).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.locator(".settings")).to_contain_text("人手同卷挑战")
+    page.locator("#physical-start").click()
     tick = time.monotonic()
     for step in range(1, 21):
         paper = phone.locator(f'#paper[data-step="{step}"]')
         data = paper.evaluate("el => ({...el.dataset})")
         start, end = json.loads(data["start"]), json.loads(data["end"])
         if step == 6:
-            expect(page.locator(".phy-event").first).to_contain_text("落点偏差")
+            expect(page.locator(".live-event").first).to_contain_text("落点偏差")
             phone.screenshot(path=OUT / "puppet.png")
         for j in range(int(data["count"])):
             if j:
@@ -79,22 +98,24 @@ def mirror(page: Page, phone: Page, db: SessionStore) -> Path:
     expect(phone.locator("#state")).to_have_text("本次考试已结束")
     flashes = phone.evaluate("window.flashes")
     assert len(flashes) == 20 and all("偏差" in s and a == "flash" for s, a in flashes), flashes
-    expect(page.frame_locator("#physical-report").locator("main")).to_be_visible()
-    (row,) = db.exam_library()
-    assert row["kind"] == "human_mirror"
+    expect(page.get_by_role("dialog")).to_contain_text("逐笔回看")
+    page.get_by_text("原始报告", exact=True).click()
+    expect(page.frame_locator("#paper").locator("main")).to_be_visible()
+    (row,) = (r for r in db.exam_library() if r["kind"] == "human_mirror")
     report = db.exam_result(row["run_id"])
     assert len(report.actions) == 22 and all(a.main for a in report.actions)
+    close_drawer(page)
     print(f"镜像 20 题，22 笔，20 次动画反馈，{time.monotonic() - tick:.1f} 秒")
     return OUT / row["run_id"] / "physical_report.html"
 
 
 def cloth(page: Page, phone: Page, url: str) -> None:
-    nav(page, "home")
+    page.get_by_role("button", name="录真人标准卷").click()
     page.locator("[data-remote=swipe]").click()
     phone.wait_for_url("**/cloth/swipe*")
     rec = phone.locator("[data-recorder][data-session-id]")
     sid = rec.get_attribute("data-session-id")
-    expect(page.locator("#live")).to_contain_text("已连接")
+    expect(page.locator("#live")).to_contain_text("1 台正在录制")
     res = page.request.post(url + f"api/v1/sessions/{sid}/inject", data={"kind": "match_modal"})
     assert res.ok, res.text()
     phone.locator("aside button").click()
@@ -105,7 +126,7 @@ def cloth(page: Page, phone: Page, url: str) -> None:
         phone.wait_for_timeout(285)
     expect(phone.locator("[data-check=swipes].done")).to_have_count(1)
     expect(phone.locator("[data-check=cards].done")).to_have_count(1)
-    expect(page.locator("#live")).to_contain_text("滑动样本已满")
+    expect(page.locator("#live")).to_contain_text("已达到 ML 数量要求")
     page.locator("[data-remote=chat]").click()
     phone.wait_for_url("**/cloth/chat*")
     rec.wait_for()
@@ -117,76 +138,100 @@ def cloth(page: Page, phone: Page, url: str) -> None:
     phone.locator("#checklist summary").click()
     expect(phone.locator("#checklist.complete li.done")).to_have_count(4)
     expect(phone.locator("dialog:visible, aside:visible")).to_have_count(0)
-    expect(page.locator(".phone-counts .ok")).to_have_count(4)
+    expect(page.locator(".counts .good")).to_have_count(4)
     phone.screenshot(path=OUT / "checklist.png")
     phone.locator("#checklist summary").click()
     phone.get_by_text("结束并保存").click()
     expect(page.locator("#live")).to_contain_text("手机已保存")
-    page.locator("#save .primary").click()
-    page.get_by_text("给机器考试", exact=True).first.click()
-    page.get_by_text("离线模拟", exact=True).first.click()
-    page.locator('[name="actions"]').fill("16")
-    page.locator('#exam [name="name"]').fill("浏览器离线样本")
-    page.get_by_text("开始考试", exact=True).first.click()
-    expect(page.frame_locator("#paper").locator("h1")).to_have_text("浏览器离线样本", timeout=90000)
+    page.get_by_role("button", name="保存并设为默认标准卷").click()
+    expect(page.get_by_role("dialog")).to_have_count(0)
+    page.get_by_text("仿人考", exact=True).click()
+    expect(page.locator("[data-exam]")).to_have_count(3)
+    select_mode(page, "#capture-mode", "离线模拟")
+    page.locator("#actions").fill("16")
+    page.locator("#run-name").fill("浏览器离线样本")
+    page.locator("#behavior-start").click()
+    expect(page.get_by_role("dialog")).to_contain_text("四项诊断", timeout=90000)
+    page.get_by_text("原始报告", exact=True).click()
+    expect(page.frame_locator("#paper").locator("h1")).to_have_text("浏览器离线样本")
+    close_drawer(page)
     print("清单四项达标，已录制并用此卷生成行为报告")
 
 
 def download(page: Page, mode: str, marker: str, filename: str) -> Path:
-    page.locator(f"[data-compare={mode}]").click()
-    page.locator("#physical-compare").click()
-    frame = page.frame_locator("#physical-preview")
+    if mode == "joint":
+        page.get_by_role("button", name="综合联考总单").click()
+    else:
+        machines = page.get_by_role("row").filter(
+            has=page.get_by_role("cell", name="体能卷", exact=True)
+        )
+        expect(machines).to_have_count(2)
+        machines.first.get_by_role("checkbox").check()
+        if mode == "mirror":
+            human = page.get_by_role("row").filter(
+                has=page.get_by_role("cell", name="人手同卷", exact=True)
+            )
+            human.get_by_role("checkbox").check()
+            page.get_by_role("button", name="机手同卷对照").click()
+            page.get_by_role("button", name="生成机手对照").click()
+        else:
+            machines.last.get_by_role("checkbox").check()
+            page.get_by_role("button", name="前后对比").click()
+            page.get_by_role("button", name="开始对比").click()
+    frame = page.frame_locator("iframe.full-frame")
     expect(frame.locator("main")).to_contain_text(marker)
     if mode == "joint":
         expect(frame.locator("main")).to_contain_text("浏览器离线样本")
         expect(frame.locator("main")).not_to_contain_text("待考")
     with page.expect_download() as event:
-        page.locator("#phy-preview a[download]").click()
+        page.get_by_role("link", name="下载离线报告").click()
     dest = OUT / filename
     event.value.save_as(dest)
+    close_drawer(page)
+    if mode != "joint":
+        page.get_by_role("button", name=re.compile(r"清\s*空")).click()
     return dest
 
 
 def exercise(page: Page, phone: Page, db: SessionStore, url: str) -> None:
     page.goto(url)
-    for name, selector in [
-        ("home", "#qr"),
-        ("record", "#entry"),
-        ("physical", "#physical-start"),
-        ("exam", "#self-audit"),
-        ("library", "#exam-archive"),
-        ("diff", "#exam-compare"),
-    ]:
-        nav(page, name)
-        page.locator(selector).wait_for(state="attached")
+    expect(page.locator("nav a")).to_have_count(3)
+    expect(page.locator("[data-exam]")).to_have_count(6)
+    page.screenshot(path=OUT / "home.png", full_page=True)
     nav(page, "lessons")
-    expect(page.frame_locator("#paper").locator("math")).to_have_count(14)
+    expect(page.frame_locator("#lessons-paper").locator("math")).to_have_count(14)
     nav(page, "home")
+    # 在模拟手势入库前执行，避免将自动化脚本的指针数据误当成真人留出样本。
+    page.locator("#self-audit").click()
+    audit = page.locator(".ins-report")
+    for text in ["捕获 8/8", "正常通过 2/2", "误报 0", "合成留出"]:
+        expect(audit).to_contain_text(text)
+    (row,) = db.exam_library()
+    assert db.exam_result(row["run_id"]).holdout_source == "synthetic_reference"
+    audit.get_by_role("button", name="捕获 8").click()
+    expect(audit).to_contain_text("捕获（8）")
+    print("考官自检", audit.get_by_text(re.compile(r"捕获 8/8")).inner_text())
+    close_drawer(page)
+    page.locator("#phones").click()
     qr = page.locator("#qr")
     qr.evaluate("el => el.decode()")
-    code = zxingcpp.read_barcode(Image.open(io.BytesIO(qr.screenshot())))
+    expect(qr).to_be_in_viewport(ratio=1)
+    code = zxingcpp.read_barcode(Image.open(io.BytesIO(qr.screenshot(path=OUT / "qr.png"))))
     assert code and code.text == url + "mobile", code
     phone.goto(code.text)
     expect(phone.locator("#rounds")).to_have_text("5/5 轮")
     expect(phone.locator("#status")).to_have_text("已连接")
     expect(phone.locator("#rtt")).to_have_text(re.compile(r"[0-9.]+ ms"))
-    print("7 个页面，14 节公式，屏幕二维码解码成功，5 轮校时", phone.locator("#rtt").inner_text())
+    print("3 个主导航，14 节公式，屏幕二维码解码成功，5 轮校时", phone.locator("#rtt").inner_text())
     phone.screenshot(path=OUT / "mobile.png")
-    page.screenshot(path=OUT / "home.png", full_page=True)
     report = mirror(page, phone, db)
     cloth(page, phone, url)
-    nav(page, "exam")
-    page.locator("#self-audit").click()
-    audit = page.locator("#audit-result")
-    for text in ["故障捕获 8/8", "正常通过 2/2", "误报 0"]:
-        expect(audit).to_contain_text(text)
-    print("考官自检", audit.inner_text().splitlines()[:6])
     for _ in range(2):
-        run_paper(page, "offline_replay")
-        expect(page.frame_locator("#physical-report").locator("main")).to_contain_text("配对数")
+        run_paper(page)
     nav(page, "library")
-    expect(page.locator(".phy-record")).to_have_count(4)
-    nav(page, "diff")
+    expect(page.locator("tr[data-row-key]")).to_have_count(6)
+    for entry in db.exam_library():
+        expect(page.locator(f'tr[data-row-key="{entry["run_id"]}"]')).to_be_visible()
     paths = [
         report,
         download(page, "diff", "改善", "physical_diff.html"),

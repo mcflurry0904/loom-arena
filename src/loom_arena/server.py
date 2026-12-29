@@ -11,8 +11,7 @@ from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from pydantic import ValidationError
 
 from . import __version__
@@ -23,8 +22,8 @@ from .ingest.stroke_assembler import StrokeAssembler
 from .mobile import install_mobile
 from .models import Batch, Run, Session, now_ms, uid
 from .storage import SessionStore
+from .web import install_assets, is_console, page
 
-WEB = Path(__file__).parent / "cloth_web"
 WS_CLOSED = (WebSocketDisconnect, RuntimeError, OSError)
 logger = logging.getLogger(__name__)
 
@@ -67,7 +66,7 @@ def create_app(
                     await asyncio.sleep(0.1)
                     try:
                         response = await client.get(url)
-                        if response.is_success and "/console/arena.js" in response.text:
+                        if is_console(response.text):
                             await asyncio.to_thread(open_console, url)
                             return
                     except httpx.HTTPError:
@@ -232,22 +231,21 @@ def create_app(
             raise HTTPException(409, "Session offline") from exc
         return message
 
-    @app.get("/sdk/arena-bridge.js")
-    def sdk() -> FileResponse:
-        return FileResponse(WEB / "arena-bridge.js", media_type="text/javascript")
+    install_assets(app)
 
     @app.get("/cloth")
     @app.get("/cloth/")
     @app.get("/cloth/swipe")
     @app.get("/cloth/chat")
+    @app.get("/cloth/index.html")
+    @app.get("/cloth/swipe.html")
+    @app.get("/cloth/chat.html")
     def cloth(request: Request) -> Response:
         if cfg.cloth.external_origin:
             query = f"?{request.url.query}" if request.url.query else ""
             return RedirectResponse(
                 cfg.cloth.external_origin.rstrip("/") + request.url.path + query
             )
-        page = request.url.path.rstrip("/").split("/")[-1]
-        return FileResponse(WEB / ("index.html" if page == "cloth" else page + ".html"))
-
-    app.mount("/cloth", StaticFiles(directory=WEB))
+        name = request.url.path.rstrip("/").split("/")[-1].removesuffix(".html")
+        return page("cloth/" + ("index" if name == "cloth" else name) + ".html")
     return app

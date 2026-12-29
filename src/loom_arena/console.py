@@ -15,8 +15,7 @@ from urllib.parse import urlencode
 import httpx
 import segno
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSocket
-from fastapi.responses import FileResponse, HTMLResponse, Response
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import HTMLResponse, Response
 from pydantic import Field, StringConstraints
 
 from .config import ArenaConfig, Config, load_strategy
@@ -25,8 +24,8 @@ from .exams.registry import apply_scenario
 from .ingest.capture import record
 from .models import ArenaReport, Id, Run, uid
 from .storage import SessionStore
+from .web import page
 
-WEB = Path(__file__).parent / "console_web"
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=128)]
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 
@@ -257,14 +256,9 @@ def install(
     api = APIRouter(prefix="/api/v1/console", dependencies=[Depends(local_only)])
 
     @app.get("/", dependencies=[Depends(local_only)])
-    def home() -> FileResponse:
-        return FileResponse(
-            WEB / "index.html",
-            headers={
-                "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'",
-                "Referrer-Policy": "no-referrer",
-            },
-        )
+    @app.get("/console/index.html", dependencies=[Depends(local_only)])
+    def home() -> Response:
+        return page("index.html")
 
     @api.get("/library")
     async def library() -> dict[str, Any]:
@@ -371,5 +365,4 @@ def install(
         return result(candidate, baseline)
 
     app.include_router(api)
-    app.mount("/console", StaticFiles(directory=WEB))
     return desk

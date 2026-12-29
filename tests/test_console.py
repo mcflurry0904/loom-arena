@@ -14,7 +14,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
-from loom_arena import console
+from loom_arena import console, web
 from loom_arena.cli import _console_port, app
 from loom_arena.config import load_config, resolve_arena_config_path
 from loom_arena.engine.baseline import synthetic_reference
@@ -70,19 +70,11 @@ def test_upgrade_and_record(tmp_path, monkeypatch):
     conn.close()
     monkeypatch.setattr(console, "phone_hosts", lambda _bind: ["192.168.1.22"])
     with SessionStore(filename) as db, local_client(create_app(store=db)) as c:
-        assert c.get("/").status_code == 200
-        for path in [
-            "index.html",
-            "arena.js",
-            "forms.js",
-            "shared.js",
-            "arena.css",
-            "rack.svg",
-            "mark.svg",
-        ]:
-            res = c.get("/console/" + path)
-            assert res.status_code == 200
-            assert "cdn." not in res.text
+        home = c.get("/")
+        assert home.status_code == 200 and web.is_console(home.text)
+        assert home.text == c.get("/console/index.html").text
+        assert "default-src 'self'" in home.headers["content-security-policy"]
+        assert "'unsafe-eval'" not in home.headers["content-security-policy"]
         assert c.get(API + "settings").json()["port"] == 8790
         assert c.get(API + "library").json()["default"] is None
         route = API + "runs/" + rid

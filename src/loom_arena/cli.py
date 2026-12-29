@@ -58,6 +58,7 @@ def _console_port(bind: str, ports: tuple[int, ...]) -> int | None:
     import httpx
 
     from .server import open_console
+    from .web import is_console
 
     for port in ports:
         # Windows 可能允许 0.0.0.0 监听成功，但 127.0.0.1 仍然指向 Weaver。
@@ -72,7 +73,7 @@ def _console_port(bind: str, ports: tuple[int, ...]) -> int | None:
         url = f"http://127.0.0.1:{port}/"
         try:
             response = httpx.get(url, timeout=1.5, trust_env=False)
-            if response.is_success and "/console/arena.js" in response.text:
+            if is_console(response.text):
                 typer.echo(f"考场已经启动，正在打开 {url}")
                 if not open_console(url):
                     raise typer.Exit(1)

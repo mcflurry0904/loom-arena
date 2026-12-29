@@ -3,12 +3,10 @@
 import asyncio
 import logging
 from contextlib import suppress
-from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import Response
 from pydantic import Field
 
 from .config import Config
@@ -21,8 +19,8 @@ from .physical.runner import run_exam
 from .physical.schemas import Data, Mode, RawTouchEvent
 from .physical.sources.puppet_web import PuppetPhone
 from .physical.sources.replay import nominal_slot
+from .web import page
 
-ASSETS = Path(__file__).parent / "mobile_web"
 SlotId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 Screen = Annotated[int, Field(ge=100, le=16384)]
 CLOSED = (WebSocketDisconnect, RuntimeError, OSError)
@@ -259,12 +257,15 @@ def install_mobile(app: FastAPI, desk: Desk) -> Phones:
 
     @app.get("/mobile")
     @app.get("/mobile/")
-    def landing() -> FileResponse:
-        return FileResponse(ASSETS / "index.html")
+    @app.get("/mobile-assets/index.html")
+    def landing() -> Response:
+        return page("mobile/index.html")
 
     @app.get("/puppet/")
-    def puppet() -> FileResponse:
-        return FileResponse(ASSETS / "puppet.html")
+    @app.get("/puppet")
+    @app.get("/mobile-assets/puppet.html")
+    def puppet() -> Response:
+        return page("puppet/index.html")
 
     @api.get("/phones")
     async def online() -> list[Data]:
@@ -274,5 +275,4 @@ def install_mobile(app: FastAPI, desk: Desk) -> Phones:
     api.post("/physical", status_code=202)(phones.start)
     app.websocket("/ws/mobile")(phones.channel)
     app.include_router(api)
-    app.mount("/mobile-assets", StaticFiles(directory=ASSETS))
     return phones

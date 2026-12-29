@@ -1,0 +1,80 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { App } from 'antd'
+import { client } from './client'
+import { problem } from './http'
+import { go, readRoute } from '../navigation'
+import type { Job, PhysicalStart, Start } from './types'
+export const busy = (j?: Job) => !!j?.id && j.phase !== 'done' && j.phase !== 'failed'
+export const useJob = () =>
+  useQuery({
+    queryKey: ['job'],
+    queryFn: ({ signal }) => client.job(signal),
+    refetchInterval: (q) => (busy(q.state.data) ? 520 : 3500),
+  })
+export const useSettings = () =>
+  useQuery({
+    queryKey: ['settings'],
+    queryFn: ({ signal }) => client.settings(signal),
+    staleTime: 60000,
+  })
+export const useEnvironment = () =>
+  useQuery({
+    queryKey: ['environment'],
+    queryFn: ({ signal }) => client.environment(signal),
+    refetchInterval: 15000,
+  })
+export const useLibrary = () =>
+  useQuery({
+    queryKey: ['library'],
+    queryFn: ({ signal }) => client.library(signal),
+    refetchInterval: 30000,
+  })
+export const useExams = () =>
+  useQuery({ queryKey: ['exams'], queryFn: ({ signal }) => client.exams(signal), staleTime: 60000 })
+export const useArchive = () =>
+  useQuery({
+    queryKey: ['archive'],
+    queryFn: ({ signal }) => client.archive(signal),
+    refetchInterval: 30000,
+  })
+export const usePhones = () =>
+  useQuery({
+    queryKey: ['phones'],
+    queryFn: ({ signal }) => client.phones(signal),
+    refetchInterval: 1250,
+  })
+export const useActivity = (id?: string, live = false) =>
+  useQuery({
+    queryKey: ['activity', id],
+    queryFn: ({ signal }) => client.activity(id!, signal),
+    enabled: !!id,
+    refetchInterval: live ? 1200 : false,
+  })
+export function useRefresh() {
+  const cache = useQueryClient()
+  return () =>
+    Promise.all(
+      ['library', 'archive', 'activity'].map((k) => cache.invalidateQueries({ queryKey: [k] })),
+    )
+}
+export function useAction<T, V>(action: (data: T) => Promise<V>, success?: (v: V) => void) {
+  const { message } = App.useApp()
+  return useMutation({
+    mutationFn: action,
+    retry: false,
+    onSuccess: success,
+    onError: (error) => {
+      void message.error(problem(error))
+    },
+  })
+}
+export function useStart() {
+  const cache = useQueryClient()
+  return useAction(
+    (data: Start | PhysicalStart) => ('exam' in data ? client.physical(data) : client.start(data)),
+    (job) => {
+      cache.setQueryData(['job'], job)
+      go('progress', { id: job.id, from: readRoute(location.hash).section })
+    },
+  )
+}

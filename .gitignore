@@ -22,3 +22,8 @@ artifacts/
 .DS_Store
 .playwright-cli/
 output/playwright/
+frontend/node_modules/
+frontend/coverage/
+frontend/.vite/
+frontend/*.tsbuildinfo
+frontend/.env*.local

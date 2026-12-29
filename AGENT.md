@@ -9,8 +9,8 @@
 5. `docs/SCENES_DESIGN.md`（探探式卡片划选 + 聊天打字场景与干扰注入器规范）
 6. `docs/ALGORITHMS.md`（L1/L2/L3 完整数学特征、KS/Wasserstein、IF/LOF/Mahalanobis 与调参规则）
 7. `docs/REPORT_DESIGN.md`（`arena_report.json`、白底离线 SVG `arena_report.html` 与 `diff`）
-8. `docs/DEV_PLAN.md` 与 `docs/TESTING_AND_ACCEPTANCE.md`（Milestone 0 → 6 顺序与验收门禁）
-9. 配置文件包括 `pyproject.toml`、`config/arena.yaml`、`config/presets/*.yaml`、`config/probes/*.yaml` 以及 `config/exams/{physical,behavioral}/*.yaml`
+8. `docs/DEV_PLAN.md` 与 `docs/TESTING_AND_ACCEPTANCE.md`（开发入口与验收门禁）
+9. 配置文件包括 `pyproject.toml`、`config/arena.yaml`、`config/presets/*.yaml`、`config/probes/*.yaml`、`config/exams/{physical,behavioral}/*.yaml`、`frontend/package.json`、`frontend/tsconfig.json` 和 `frontend/vite.config.ts`
 
 统一考场的实施记录见 `.agent/`，其中 `DECISIONS.md` 和 `ACCEPTANCE.md` 记录合并后的协议选择和验收边界。
 
@@ -19,13 +19,15 @@
 ## 10 条不可违背的工程红线
 
 1. **绝对零侵入上游仓库**。所有修改留在 `loom-arena` 内。同级 `loom-motion`、`loom-gateway`、`virtual-loom-3d`、`loom-eval`、`weaver` 和 `loom-workspace` 等仓库禁止写入。跨服务联动只用标准 HTTP/WebSocket。不得依赖同级 Python 包，投影使用本仓库纯 NumPy 的 Hartley 归一化四点 DLT。
-2. **动手前先核查本地真实协议**：实现 `GatewayClient` 和 `VirtualStageBridge` 前，若同级目录存在 `../loom-gateway` 和 `../virtual-loom-3d`，优先读取其实际代码核实 `POST /api/v1/racks/{rack_id}/actions`、`GET /api/v1/racks/{rack_id}/slots`、`/ws/mock-phone/{slot_id}`（含 `ts_ms`）及 `/ws/stage` 的真实字段名，禁止凭空猜字段。
-3. **严格遵守 Magic Cloth（魔法布）解耦哲学**：
-   - `src/loom_arena/cloth_web/` 下的双场景（`swipe_deck` 与 `chat_dm`）必须做到**表层像真的、内里是空的、立场是中立的**。
-   - 场景 UI 代码自身不得直接依赖 `loom-arena` 后端的检测/评分逻辑，不得写重型业务后端（无真实用户注册/登录/鉴权/推荐算法）；所有卡片与对话回复均由轻量的客户端确定性脚本驱动。
-   - 场景通过 `CustomEvent`（`cloth:event`）抛出语义交互事件，由独立脚本 `arena-bridge.js` 统一监听原始 `PointerEvent` 与 `cloth:event` 并按当前配置上报。`swipe.js` 和 `chat.js` 不接考场 WebSocket，便于场景和 SDK 独立迁移。
-   - `/mobile` 统一接入。只有 `/puppet/` 可以逐题提示，`human_mirror` 单独保存。`/cloth/` 使用 `checklist.js` 统计已确认的自然样本，禁止倒计时、定点或催促操作，避免污染操作间隔和内容停留基线。
-4. **前端零构建依赖**。`cloth_web/`、`mobile_web/` 与 `console_web/` 使用 FastAPI 静态托管的原生 HTML、CSS、Vanilla JS、SVG 与 MathML。禁止引入 Node、npm、Vite、React 构建链和外部资源。二维码在本机生成。
+2. **先核查真实协议**。修改 `GatewayClient` 和 `VirtualStageBridge` 前，核对本仓库的接口说明、适配代码与契约测试。重点检查 `POST /api/v1/racks/{rack_id}/actions`、`GET /api/v1/racks/{rack_id}/slots`、`/ws/mock-phone/{slot_id}`（含 `ts_ms`）及 `/ws/stage` 字段，不猜测上游实现。
+3. **保持 Magic Cloth 场景与采集解耦**。
+   - `frontend/src/cloth/swipe.ts` 与 `chat.ts` 只处理本地模拟场景，不依赖评分、账号服务或考场 WebSocket。两者通过 `cloth:event` 派发交互事件。独立 SDK 入口 `arena-bridge.ts` 生成普通脚本，保留 `/sdk/arena-bridge.js` 和 `/cloth/layout.json`。
+   - 保留 `getCoalescedEvents()` 的逐样本时间差、`pointercancel` 复位、原生桥 `window.__LOOM_NATIVE_TOUCH__` 和 `window.__LOOM_CLOTH_SETTINGS__` 配置。区分 `/ws/mobile` 五轮握手与录制 HTTP 五轮校时，两种偏移方向相反。
+   - `/mobile` 统一接入。只有 `/puppet/` 可以逐题提示，`human_mirror` 单独保存。`/cloth/` 使用 `checklist.ts` 统计已确认的自然样本，禁止倒计时、定点或催促操作，避免污染操作间隔和内容停留基线。
+4. **唯一前端源码与离线运行**。
+   - 所有 Web 前端源码放在 `frontend/`，使用 Vite 多页构建与严格 TypeScript。桌面用 React、Ant Design v5 与本地图标，根 `ConfigProvider` 统一浅色令牌，主色 `#2563EB`。一级导航为考试工作台、考卷档案和公式实验室。扫码、录制、报告及对比用抽屉承载。
+   - 手机入口、靶纸及录制场景用独立入口和原生 DOM，禁止引入桌面组件。禁止外链及 CDN。二维码在本机生成，离线报告继续由 Python 自包含导出。
+   - 在 `frontend/` 用 `npm ci` 安装锁定依赖，`npm run dev` 仅用于开发。变更后运行 `npm run typecheck`、`npm run lint`、`npm test`、`npm run build`，将源码、依赖锁文件和对应 `src/loom_arena/web_dist/` 产物一并提交。禁止手改产物或保留平行旧版页面。FastAPI 日常启动无须 Node。
 5. **蓝军算法必须硬核且数学严谨**：
    - 必须使用 `numpy` + `scipy` + `scikit-learn` 实现 `docs/ALGORITHMS.md` 中定义的 L1、L2、L3 全量特征、统计检验与集成异常检测（`IsolationForest` + `LocalOutlierFactor` + `LedoitWolf` Mahalanobis）。
    - 严禁“糊弄式 if/else 打分”；所有边界情况（如样本量过少、方差为 0、单设备运行无法算 L3 互斥、缺少真机 `touchMajor`）必须优雅降级并明确标注状态（`insufficient_data` / `not_applicable`），严禁抛出 `NaN`、`Inf` 或 `LinAlgError` 崩掉整份报告。

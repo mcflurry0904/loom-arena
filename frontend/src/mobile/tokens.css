@@ -1,0 +1,18 @@
+:root {
+  color-scheme: light;
+  --ink: #111827;
+  --muted: #596577;
+  --blue: #2563eb;
+  --line: #e5e7eb;
+  --panel: #f7f8fa;
+  --mono: 'SFMono-Regular', Consolas, monospace;
+  font:
+    15px/1.45 'Segoe UI',
+    'PingFang SC',
+    'Microsoft YaHei UI',
+    system-ui,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: #ffffff;
+}

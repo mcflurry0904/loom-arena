@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <title>开始录制 · 漫游</title>
+  <link rel="stylesheet" href="/src/cloth/cloth.css">
+</head>
+<body data-scene="">
+  <main class="join">
+    <div id="cover"></div>
+    <form>
+      <h1>漫游 <small>真人标准卷</small></h1>
+      <p>按平时的习惯刷卡、聊天，随时可以结束。</p>
+      <div class="pair">
+        <button value="swipe">探索卡片</button>
+        <button value="chat">私信聊天</button>
+      </div>
+      <p class="privacy">电脑会保存触控轨迹和按键，请勿输入个人信息。</p>
+      <fieldset>
+        <legend>录制设置</legend>
+        <label>录制类型
+          <select name="role">
+            <option value="human_baseline">真人基线</option>
+            <option value="loom_candidate">候选测试</option>
+          </select>
+        </label>
+        <div class="pair">
+          <label>账号<input name="account_id" value="human_01" required maxlength="64"></label>
+          <label>设备槽位<input name="slot_id" value="phone_01" required maxlength="64" pattern="[A-Za-z0-9_\-]+"></label>
+        </div>
+        <label>实验编号（多机共用）<input name="run_id" placeholder="run_…" maxlength="128"></label>
+        <p id="join-help">本机留空可新建。多台手机录到同一份卷时，请填写相同的实验编号。</p>
+      </fieldset>
+    </form>
+  </main>
+  <script type="module" src="/src/cloth/index.ts"></script>
+</body>
+</html>

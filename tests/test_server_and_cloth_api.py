@@ -1,3 +1,5 @@
+from html.parser import HTMLParser
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -17,40 +19,49 @@ def api():
         yield client
 
 
+class ClothAssets(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.scripts = []
+        self.stylesheets = []
+        self.preloads = []
+
+    def handle_starttag(self, tag, attrs):
+        node = dict(attrs)
+        if tag == "script":
+            self.scripts.append((node.get("type"), node["src"]))
+        elif tag == "link" and node.get("rel") == "stylesheet":
+            self.stylesheets.append(node["href"])
+        elif tag == "link" and node.get("rel") == "modulepreload":
+            self.preloads.append(node["href"])
+
+
 def test_pages(api):
     assert api.get("/health").json()["status"] == "ok"
     assert api.get("/api/v1/clock/ping").json()["server_ts_ms"] > 0
     assert api.get("/api/v1/cloth/config").json()["interference"]["enabled"]
-    for page in [
-        "/cloth",
-        "/cloth/",
-        "/cloth/swipe",
-        "/cloth/chat",
-        "/cloth/shared.js",
-        "/cloth/cloth.css",
-        "/sdk/arena-bridge.js",
-    ]:
+    # Exercise the graph FastAPI actually serves. Pointer sampling and SDK
+    # behaviour are tested using DOM events in frontend/src/cloth.
+    for page in ["/cloth", "/cloth/", "/cloth/swipe", "/cloth/chat"]:
         res = api.get(page)
         assert res.status_code == 200 and "http://" not in res.text and "https://" not in res.text
-    for name in ["swipe", "chat"]:
-        src = api.get(f"/cloth/{name}.js").text
-        assert "emit(" in src and "arena" not in src and "WebSocket" not in src
-    sdk = api.get("/sdk/arena-bridge.js").text
-    for token in (
-        "getCoalescedEvents",
-        "__LOOM_NATIVE_TOUCH__",
-        "cloth:event",
-        "pagehide",
-        "i<5",
-        "epoch(performance.now()) + offset",
-        "window.__LOOM_CLOTH_SETTINGS__",
-    ):
-        assert token in sdk
-    assert "performance.timeOrigin+offset" not in sdk
-    shared = api.get("/cloth/shared.js").text
-    for token in ("window.__LOOM_CLOTH_SETTINGS__", "onpointercancel", "getBoundingClientRect"):
-        assert token in shared
-    assert "innerWidth*.82-2" not in shared
+        assert "default-src 'self'" in res.headers["content-security-policy"]
+        assets = ClothAssets()
+        assets.feed(res.text)
+        recording = page in ("/cloth/swipe", "/cloth/chat")
+        assert assets.scripts.count((None, "/sdk/arena-bridge.js")) == int(recording)
+        modules = [path for kind, path in assets.scripts if kind == "module"]
+        assert modules and assets.stylesheets
+        for path in [*modules, *assets.preloads, *assets.stylesheets]:
+            assert path.startswith("/assets/")
+            assert not path.startswith(("/assets/primitives-", "/assets/react-"))
+            asset = api.get(path)
+            assert asset.status_code == 200 and asset.content
+            mime = "text/css" if path in assets.stylesheets else "javascript"
+            assert mime in asset.headers["content-type"]
+    sdk = api.get("/sdk/arena-bridge.js")
+    assert sdk.status_code == 200 and "javascript" in sdk.headers["content-type"]
+    assert sdk.content == api.get("/cloth/arena-bridge.js").content
     layout = api.get("/cloth/layout.json").json()
     assert len(layout["cards"]) >= 40 and all(
         "key_" + c in layout["chat_dm"] for c in "abcdefghijklmnopqrstuvwxyz"
