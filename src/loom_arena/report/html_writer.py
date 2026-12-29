@@ -5,6 +5,7 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from ..models import ArenaReport, Run
 from .lessons import LESSONS, cards
@@ -23,6 +24,12 @@ b,code,td,svg{font-family:Consolas,monospace}b{font-size:32px}
 em{display:inline-block;font-style:normal;font-weight:700;padding:4px 10px;border-radius:5px}
 .PASS,.IMPROVED{background:#DCFCE7;color:#15803D}.WARN,.notice{background:#FEF3C7;color:#92400E}
 .HIGH_RISK,.REGRESSED{background:#FEE2E2;color:#B91C1C}.notice{padding:12px 16px;margin:16px 0;border-left:3px solid #B45309}
+.origin{margin-top:14px;padding:12px 16px;background:#FEF3C7;color:#92400E;border-left:4px solid #B45309}
+.origin.production_live{color:#17479F;background:#EFF6FF;border-color:#2563EB}
+.origin strong,.origin small{display:block}.origin small{color:inherit;margin-top:4px}
+.coverage{padding:12px 16px;background:#F7F8FA;border-bottom:1px solid #E5E7EB}
+.coverage ul{margin:6px 0;padding-left:22px;color:#92400E}.coverage a{margin-right:10px}
+.lesson svg{min-width:0;max-width:620px;margin:18px auto;font-family:system-ui,sans-serif}
 .legend{justify-content:flex-start;gap:24px;font-size:14px;padding:10px 0}
 .legend span:first-child{color:#2563EB}.legend span:last-child{color:#DC2626}
 figure,.scroll{margin:10px 0 16px;overflow:auto}
@@ -76,12 +83,12 @@ def table(headers: Sequence[str], rows: Iterable[Sequence[Any]]) -> str:
     )
 
 
-def document(title: str, body: str) -> str:
+def document(title: str, body: str, footer: str = "离线行为评估 · 分数越高，偏离风险越大") -> str:
     return f"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:;">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>{safe(title)}</title>
 <style>{STYLE}</style></head><body><main>{body}
-<footer><strong>Loom Arena</strong><small>离线行为评估 · 分数越高，偏离风险越大</small></footer>
+<footer><strong>Loom Arena</strong><small>{safe(footer)}</small></footer>
 </main></body></html>"""
 
 
@@ -100,10 +107,51 @@ def display_name(run: Run) -> str:
     }.get(name, name)
 
 
-def source(report: ArenaReport) -> str:
-    if report.baseline_source == "synthetic_reference":
-        return '<div class="notice"><strong>合成参考卷</strong>　仅用于演示，实测前请用手机录制真人标准卷。</div>'
-    return "<p>参考来自手机录制的真人标准卷</p>"
+def source(report: ArenaReport, label: str = "") -> str:
+    synthetic = report.baseline_source == "synthetic_reference"
+    ref = "合成参考卷" if synthetic else "真人标准卷"
+    result = (
+        f'<div class="origin {report.provenance}">'
+        f"<strong>{safe(label)}评测溯源　{safe(report.banner)}</strong>"
+        f"<small>{ref}　{safe(display_name(report.baseline))}　"
+        f"{safe(report.exam_id or '综合行为评测')}</small></div>"
+    )
+    h = report.health
+    if not h:
+        return result + '<div class="notice">历史报告未记录有效滑动数，请用原始考卷重新分析。</div>'
+    valid = safe(h.get("valid_swipes", "—"))
+    threshold = safe(h.get("ml_required", 20))
+    candidate = safe(h.get("candidate_swipes", "—"))
+    status = "已计入模型" if "ensemble_ml" in report.weights else "模型未计分"
+    result += (
+        f'<div class="coverage"><strong>有效滑动　参考卷 {valid} / {threshold} 条　'
+        f"待测卷 {candidate} 条　{status}</strong>"
+    )
+    if h.get("gaps"):
+        result += "<ul>" + "".join(f"<li>{safe(g)}</li>" for g in h["gaps"]) + "</ul>"
+        result += "<p>分数只覆盖已计分的项目。待测卷缺项请重新采集相应场景。</p>"
+    if h.get("gaps") or synthetic:
+        # Rebuild the local destination from the typed run, never use an
+        # imported report's URL as a link target.
+        path = (
+            "/mobile" if synthetic else "/mobile?" + urlencode({"run_id": report.baseline.run_id})
+        )
+        result += (
+            f'<a href="{safe(path)}" target="_blank" rel="noopener">补录真人标准卷</a>'
+            "<small>在考场服务中可直接打开。离线阅读时，请在电脑「真人标准卷」中"
+            + ("新建一卷" if synthetic else "选择同一卷")
+            + "，用手机扫码继续录制，保存后重新分析。</small>"
+        )
+    if h.get("focus"):
+        result += table(["专项审查证据", "实测值"], h["focus"].items())
+        if report.exam_id == "matrix_anti_mutex":
+            n = safe(h.get("rhythm_drift", {}).get("sessions", 0))
+            result += (
+                f"<small>节律漂移取 {n} 个合格会话的中位数。每段覆盖至少 60 秒、12 个间隔。"
+                "末三分之一的决策间隔中位数除以首三分之一的中位数，再减 1。"
+                "正值表示变慢。没有决策记录时使用触控间隔。</small>"
+            )
+    return result + "</div>"
 
 
 def legend(a: str, b: str) -> str:
@@ -136,7 +184,9 @@ def classroom() -> str:
         f'<section id="lesson{i}"><h2>{i + 1}. {t.title}</h2>{t.render()}</section>'
         for i, t in enumerate(LESSONS)
     )
-    return document("考官公式课", f"<nav>{nav}</nav>{sections}")
+    return document(
+        "考官公式课", f"<nav>{nav}</nav>{sections}", "图解采用教学样例，实测值请查阅对应考卷"
+    )
 
 
 def save(html: str, path: Path) -> None:
@@ -196,16 +246,15 @@ def report_html(report: ArenaReport) -> str:
     if report.candidate.baseline_source == "synthetic_reference":
         origin = "合成留出自测"
     caution = ""
-    if c["baseline_strokes"] < 20:
-        caution = '<div class="notice">参考动作少于 20 次，综合模型无法评分。部分检查只根据机器卷自身的规律判断，请补录后再比较。</div>'
     if "capture" in report.candidate.metadata:
         caution += '<div class="notice">旁路录制的触控来自舞台，划卡和聊天事件由槽位映射推算，请核对场景。</div>'
     figures = [f"<figure>{s}</figure>" for s in charts(report)]
     body = f"""<header><div><small>Loom Arena　/　机器考卷体检单　·　{when}</small><h1>{safe(title)}</h1>
     <p>{c["sessions"]} 段记录　{c["slots"]} 个槽位　{c["strokes"]} 次触控　{c["events"]} 条页面事件</p></div>
     <div><em class="{report.verdict}">{VERDICTS[report.verdict]}</em>　暴露风险分 <b>{score(report.total_score)}</b> / 100</div></header>
-    <p>{origin}　对照 {safe(display_name(report.baseline))}（{c["baseline_strokes"]} 次触控）</p>
-    {source(report)}{caution}<p>{conclusion} 分数越高，和参考行为差得越远。分数不能预测平台处罚概率。</p>
+    {source(report)}
+    <p>{origin}　参考卷共 {c["baseline_strokes"]} 次触控</p>
+    {caution}<p>{conclusion} 分数越高，和参考行为差得越远。分数不能预测平台处罚概率。</p>
     <h2>四项检查与实际权重</h2><small>分项提示灯按 35、65 分分段，仅供阅读。总分判定遵循本次配置。</small>{figures[0]}{cards("total", report)}{recommendations(report)}"""
     for i, (key, name) in enumerate(LABELS.items()):
         layer = report.layers[key]

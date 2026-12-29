@@ -182,7 +182,7 @@ def test_reports_and_roles(tmp_path):
             lessons.count("<math ")
             == lessons.count('class="example"')
             == lessons.count("<table>")
-            == 9
+            == 14
         )
         for word in (
             "LDLJ",
