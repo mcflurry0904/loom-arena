@@ -249,6 +249,7 @@ async def run_exam(
                 "mode": mode,
                 "trace": first.trace_id,
                 "label": first.label,
+                "module": first.module,
                 "intent": first.l1_intent,
                 "screen": slot.screen_resolution,
                 "direction": first.direction,

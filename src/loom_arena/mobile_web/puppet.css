@@ -1,0 +1,120 @@
+:root {
+  --blue: #2563EB;
+  --muted: #536174;
+  --line: #E5E7EB;
+  --top: max(12px, env(safe-area-inset-top));
+  --bottom: max(16px, env(safe-area-inset-bottom));
+  font: 15px/1.45 "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #111827;
+  background: #FFFFFF;
+}
+body {
+  margin: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+#paper, #guide {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+#guide, #standby svg {color: var(--blue)}
+#guide, header, section, #speed {pointer-events: none}
+header, section, nav, #speed {
+  position: fixed;
+  z-index: 1;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+  width: min(94%, 480px);
+}
+header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  top: var(--top);
+  box-sizing: border-box;
+  padding: 5px 12px 5px 5px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: #F7F8FA;
+  font-size: 13px;
+  white-space: nowrap;
+}
+#mode {color: white; background: var(--blue); border-radius: 16px; padding: 4px 10px}
+#exam {overflow: hidden; text-overflow: ellipsis; text-align: left; flex: 1}
+#rtt {color: var(--muted); font-size: 11px}
+#progress {font-size: 15px}
+body.dock header {top: auto; bottom: var(--bottom)}
+body.inset header {width: min(72%, 480px)}
+#standby {top: 46%; transform: translate(-50%, -50%)}
+#standby svg {margin-bottom: 20px}
+h1, p {margin: 0}
+h1 {font-size: clamp(21px, 5.5vw, 27px); font-weight: 650}
+p {margin-top: 6px; color: var(--muted); font-size: 14px}
+nav {bottom: var(--bottom); display: flex; gap: 8px}
+button {
+  font: inherit;
+  cursor: pointer;
+  flex: 1;
+  min-height: 46px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: white;
+  color: inherit;
+}
+button:focus-visible {outline: 2px solid var(--blue); outline-offset: 2px}
+#cloth {color: var(--blue); background: #F7F8FA}
+#cue {top: calc(var(--top) + 55px)}
+body.low #cue {top: auto; bottom: calc(var(--bottom) + 55px)}
+#speed {bottom: var(--bottom); width: auto; color: var(--muted); font-size: 12px}
+#speed i {
+  display: inline-block;
+  width: 96px;
+  height: 5px;
+  border-radius: 5px;
+  margin: 0 7px;
+  vertical-align: middle;
+  background: linear-gradient(90deg, #08876E, #2563EB, #D97706);
+}
+body.low #speed {bottom: auto; top: var(--top)}
+#remaining {font-weight: 700}
+#feedback {
+  display: inline-block;
+  color: #056042;
+  background: #DCFCE7;
+  font-size: 16px;
+  font-weight: 600;
+  padding: 8px 16px;
+  border-radius: 24px;
+}
+#feedback[data-status="FAIL"] {background: #FEE2E2; color: #991B1B}
+#feedback[data-status="WARN"] {background: #FEF3C7; color: #854D0E}
+.active :is(nav, #standby), body:not(.active) :is(#cue, #guide), [hidden] {display: none !important}
+@media (prefers-reduced-motion: no-preference) {
+  .pulse {animation: pulse 1.5s ease-out infinite}
+  #flow {animation: travel .55s linear infinite}
+  #feedback {animation: flash .17s ease-out}
+}
+.pulse {opacity: .12}
+body.answered :is(.pulse, #flow) {animation: none}
+@keyframes pulse {
+  from {transform: scale(.72); opacity: .25}
+  to {transform: scale(1.65); opacity: 0}
+}
+@keyframes travel {to {stroke-dashoffset: -21}}
+@keyframes flash {from {opacity: .5; transform: scale(.9)}}
+@media (max-height: 460px) {
+  #standby svg {width: 54px; height: 54px; margin-bottom: 4px}
+  #standby {top: 49%}
+  h1 {font-size: 18px}
+  #cue {top: calc(var(--top) + 42px)}
+  body.low #cue {bottom: calc(var(--bottom) + 42px)}
+  p {margin-top: 0; font-size: 12px}
+}

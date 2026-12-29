@@ -6,6 +6,7 @@
     const base=(cfg.api_base||new URL(script.src).origin).replace(/\/$/,"");
     const role=cfg.role||cfg.session_type||"human_baseline";
     const scene=cfg.scene||document.body.dataset.scene;
+    const builtIn=document.body.dataset.scene && location.pathname.startsWith("/cloth/");
     const path="/api/v1/", queue=[], pointers=new Map();
     let sid,offset=0,count=0,ws,writing,stopped=false,ending=false;
     const epoch=t=>t>1e12?t:performance.timeOrigin+t;
@@ -38,6 +39,7 @@
         const ack=await request("ingest/batch",body);
         queue.splice(0,next.length);
         count+=ack.strokes;
+        if(builtIn)window.dispatchEvent(new CustomEvent("loom:recorded",{detail:body}));
         update();
       }
     }
@@ -82,11 +84,24 @@
         if(action==="up"||action==="cancel")pointers.delete(e.pointerId);
       },{capture:true,passive:true});
     }
-    window.__LOOM_NATIVE_TOUCH__=p=>add("touch_points",{
-      pointer_id:p.pointer_id??p.pointerId??-1,action:p.action,x_px:p.x_px??p.x,y_px:p.y_px??p.y,
-      ts_ms:epoch(p.ts_ms??performance.now()),touch_major:p.touchMajor??p.touch_major,
-      touch_minor:p.touchMinor??p.touch_minor,pressure:p.pressure,...target(document.elementFromPoint(p.x_px??p.x,p.y_px??p.y))
-    });
+    const excluded=new Set();
+    window.__LOOM_NATIVE_TOUCH__=p=>{
+      const id=p.pointer_id??p.pointerId??-1;
+      const hit=document.elementFromPoint(p.x_px??p.x,p.y_px??p.y);
+      if(p.action==="down"){
+        excluded.delete(id);
+        if(hit?.closest("[data-recorder]"))excluded.add(id);
+      }
+      if(excluded.has(id)){
+        if(p.action==="up"||p.action==="cancel")excluded.delete(id);
+        return;
+      }
+      add("touch_points",{
+        pointer_id:id,action:p.action,x_px:p.x_px??p.x,y_px:p.y_px??p.y,
+        ts_ms:epoch(p.ts_ms??performance.now()),touch_major:p.touchMajor??p.touch_major,
+        touch_minor:p.touchMinor??p.touch_minor,pressure:p.pressure,...target(hit)
+      });
+    };
     window.addEventListener("cloth:event",({detail})=>{
       const interactive=/^(chat\.key_press|chat\.input_focus|chat\.msg_sent|swipe\.|card\.photo|card\.detail|interference\.dismissed)/.test(detail.event_type);
       add("ui_events",{schema:"arena.event.v1",event_type:detail.event_type,ts_ms:epoch(performance.now()),
@@ -107,7 +122,7 @@
         const a=epoch(performance.now()),pong=await request("clock/ping"),b=epoch(performance.now());
         if(b-a<best){offset=pong.server_ts_ms-(a+b)/2;best=b-a}
       }
-      const settings=await request("cloth/config");
+      const settings=await request("ingest/scene");
       const configure=()=>{
         window.__LOOM_CLOTH_SETTINGS__=settings.interference;
         window.dispatchEvent(new CustomEvent("cloth:settings",{detail:settings.interference}));
@@ -124,8 +139,9 @@
       bar.dataset.runId=run.run_id;
       params.set("run_id",run.run_id);
       // Keep the run ID in the address bar for a second device or a refresh.
-      if(document.body.dataset.scene && location.pathname.startsWith("/cloth/")){
+      if(builtIn){
         history.replaceState(null,"",location.pathname+"?"+params+location.hash);
+        window.dispatchEvent(new CustomEvent("loom:recording",{detail:{run_id:run.run_id}}));
       }
       end.disabled=false;
       connect();
@@ -133,6 +149,8 @@
       flush();
       const flushTimer=setInterval(flush,500);
       async function finish(href){
+        if(stopped)return true;
+        if(ending)return false;
         ending=true;
         end.disabled=true;
         try{
@@ -149,17 +167,27 @@
             end.disabled=false;
             end.onclick=()=>location.href="/cloth/?"+params;
           }
-        }catch(err){status.textContent="保存失败，请重试";ending=false;end.disabled=false}
+          return true;
+        }catch(err){status.textContent="保存失败，请重试";ending=false;end.disabled=false;return false}
       }
       end.onclick=()=>finish();
       for(const link of document.querySelectorAll('header a[href^="/cloth/"]')){
         params.delete("scene");
         link.onclick=e=>{e.preventDefault();finish(link.pathname+"?"+params)};
       }
+      return finish;
     }
     document.addEventListener("visibilitychange",flush);
     window.addEventListener("pagehide",flush);
-    start().catch(e=>{status.textContent="未录制 · "+e.message;end.textContent="返回";end.disabled=false;end.onclick=()=>location.href="/cloth/"});
+    const ready=start().catch(e=>{
+      const needRun=e.message==="runs (403)"||e.message==="sessions (404)";
+      status.textContent=needRun?"未录制，请在电脑建卷后扫码":"未录制 · "+e.message;
+      end.textContent="返回";end.disabled=false;end.onclick=()=>location.href="/cloth/?"+params;
+    });
+    if(builtIn)window.loomFinish=async()=>{
+      const finish=await ready;
+      return finish?finish():true;
+    };
   }
   if(document.body)install();
   else document.addEventListener("DOMContentLoaded",install,{once:true});

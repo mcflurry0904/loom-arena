@@ -124,7 +124,7 @@ class Desk:
         self.stop.set()
         if self.task:
             # 服务关闭时停止继续发动作。已经开始的本地写库和评分要等它们完成。
-            if self.job["mode"] == "gateway" and self.job["phase"] != "grading":
+            if self.job["mode"] in {"physical", "gateway"} and self.job["phase"] != "grading":
                 self.task.cancel()
             with suppress(asyncio.CancelledError):
                 await self.task
@@ -248,7 +248,7 @@ def install(
     desk = Desk(cfg, db, path)
     api = APIRouter(prefix="/api/v1/console", dependencies=[Depends(local_only)])
 
-    @app.get("/")
+    @app.get("/", dependencies=[Depends(local_only)])
     def home() -> FileResponse:
         return FileResponse(
             WEB / "index.html",
@@ -285,7 +285,7 @@ def install(
             or db.get_run(run_id).baseline_source != "recorded_human"
         ):
             raise HTTPException(400, "请选择当前电脑的局域网地址和真人卷。")
-        link = f"http://{host}:{cfg.arena.port}/cloth/?" + urlencode({"run_id": run_id})
+        link = f"http://{host}:{cfg.arena.port}/mobile?" + urlencode({"run_id": run_id})
         data = io.BytesIO()
         segno.make_qr(link).save(data, kind="png", scale=6, dark="#111827", light="#fff")
         return Response(data.getvalue(), media_type="image/png")

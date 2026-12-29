@@ -72,3 +72,93 @@ aside button{font-size:clamp(14px,2.3dvh,22px)}
 aside .slider{overflow:hidden;text-align:left;color:white;background:#eee;transform:none}
 .slider:before{content:"›";display:inline-grid;place-items:center;height:100%;aspect-ratio:1;background:var(--red);transform:translateX(min(var(--x,0px),calc(64vw - 100%)))}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* The checklist lives in the existing header, preserving the calibrated hit areas. */
+#checklist {
+  color:#111827;
+  font:12px/1.5 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  font-variant-numeric:tabular-nums;
+  margin-inline:auto 0;
+}
+header:has(#checklist) { z-index:3; gap:2vw }
+body[data-scene=""] #checklist {
+  position:absolute;
+  inset:max(12px,env(safe-area-inset-top)) 4% auto;
+  z-index:3;
+}
+#checklist summary {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  width:max-content;
+  margin:auto;
+  background:#FFFFFF;
+  border:1px solid #E5E7EB;
+  padding:5px 9px;
+  border-radius:16px;
+  cursor:pointer;
+}
+#checklist summary::-webkit-details-marker { display:none }
+#checklist summary::after {
+  content:"";
+  height:5px;
+  width:5px;
+  border:solid #6B7280;
+  border-width:0 1.5px 1.5px 0;
+  transform:translateY(-1px) rotate(45deg);
+}
+#checklist[open] summary::after { transform:translateY(1px) rotate(225deg) }
+.check-marks { display:flex; gap:3px }
+.check-marks i { width:6px; height:6px; border-radius:50%; background:#D1D5DB }
+.check-marks i.done { background:#07856C }
+.check-body {
+  position:absolute;
+  inset:100% 4% auto;
+  max-width:440px;
+  margin:auto;
+  background:#FFFFFF;
+  border:1px solid #E5E7EB;
+  border-radius:14px;
+  padding:10px 14px;
+  box-shadow:0 6px 18px #1C253616;
+}
+.check-title, .check-body li { display:flex; align-items:center; gap:6px }
+.check-title { font-size:14px; justify-content:space-between }
+.check-title button { background:#F7F8FA; font-size:12px; padding:6px 12px; border-radius:9px }
+.check-body ul {
+  display:grid;
+  grid-template-columns:repeat(2,1fr);
+  gap:8px 18px;
+  margin:10px 0;
+  padding:10px 0;
+  border-block:1px solid #E5E7EB;
+}
+.check-body li::before { content:""; width:10px; height:10px; border:1px solid #CBD5E1; border-radius:50% }
+.check-body li.done::before { content:"✓"; line-height:10px; border-color:transparent }
+.check-body span { margin-left:auto; white-space:nowrap }
+.check-body p { margin:0; color:#4B5563 }
+.check-body .done, #checklist.complete { color:#087657 }
+#samples-ready:not(:empty) {
+  position:absolute;
+  inset:9% 0 auto;
+  margin:auto;
+  width:max-content;
+  color:#087657;
+  padding:8px 16px;
+  background:#FFFFFF;
+  border-radius:20px;
+  z-index:3;
+  pointer-events:none;
+  font-size:13px;
+}
+@media(max-width:530px) {
+  header:has(#checklist) .filter { display:none }
+  body[data-scene="chat_dm"] #checklist summary span:first-child { display:none }
+  body[data-scene="chat_dm"] #checklist summary::before { content:"清单" }
+  body[data-scene="chat_dm"] #online { max-width:4em; overflow:hidden; white-space:nowrap }
+}
+@media(max-width:365px) {
+  header:has(#checklist) #avatar { display:none }
+  #checklist summary { font-size:11px; gap:5px; padding-inline:6px }
+  .check-body ul { gap:6px 10px; font-size:11px }
+}

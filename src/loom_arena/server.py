@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -17,8 +17,9 @@ from pydantic import ValidationError
 
 from . import __version__
 from .config import ArenaConfig, Config, Popup, load_config
-from .console import install
+from .console import install, local_only
 from .ingest.stroke_assembler import StrokeAssembler
+from .mobile import install_mobile
 from .models import Batch, Run, Session, now_ms, uid
 from .storage import SessionStore
 
@@ -86,6 +87,7 @@ def create_app(
 
     app = FastAPI(lifespan=lifespan)
     desk = install(app, cfg, db, online, config_path)
+    app.state.phones = install_mobile(app, desk)
     app.state.store = db
     app.add_middleware(
         CORSMiddleware,
@@ -111,15 +113,19 @@ def create_app(
     def clock() -> dict[str, float]:
         return {"server_ts_ms": now_ms()}
 
-    @app.get("/api/v1/cloth/config")
+    @app.get("/api/v1/ingest/scene")
+    def scene_settings() -> dict[str, Any]:
+        return {"interference": cfg.cloth.interference.model_dump()}
+
+    @app.get("/api/v1/cloth/config", dependencies=[Depends(local_only)])
     def settings() -> dict[str, Any]:
         return cfg.cloth.model_dump()
 
-    @app.post("/api/v1/runs")
+    @app.post("/api/v1/runs", dependencies=[Depends(local_only)])
     def run(body: Run) -> Run:
         return db.create_run(body)
 
-    @app.get("/api/v1/runs")
+    @app.get("/api/v1/runs", dependencies=[Depends(local_only)])
     def runs() -> list[dict[str, Any]]:
         return db.list_runs()
 
@@ -210,7 +216,7 @@ def create_app(
             if online.get(session_id) is ws:
                 online.pop(session_id)
 
-    @app.post("/api/v1/sessions/{session_id}/inject")
+    @app.post("/api/v1/sessions/{session_id}/inject", dependencies=[Depends(local_only)])
     async def inject(session_id: str, body: Injection) -> dict[str, str]:
         ws = online.get(session_id)
         if ws is None:

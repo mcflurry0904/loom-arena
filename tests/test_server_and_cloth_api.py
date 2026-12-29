@@ -8,7 +8,12 @@ from loom_arena.storage import SessionStore
 
 @pytest.fixture
 def api():
-    with SessionStore(":memory:") as store, TestClient(create_app(store=store)) as client:
+    with (
+        SessionStore(":memory:") as store,
+        TestClient(
+            create_app(store=store), base_url="http://127.0.0.1", client=("127.0.0.1", 50000)
+        ) as client,
+    ):
         yield client
 
 

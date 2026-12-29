@@ -30,6 +30,8 @@ class PuppetPhone:
 
     async def prompt(self, message: Data) -> None:
         self.ensure_connected()
+        if message["mode"] == "human_mirror":
+            self.buffer.pending.clear()
         self.trace = message["trace"]
         self._ended = 0
         self._ready.clear()
