@@ -7,7 +7,10 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Self
 
+from .exams.models import AuditReport
 from .models import ArenaReport, Run, Session, TouchStroke, UiEvent, now_ms
+from .physical.mirror_compare import compare
+from .physical.schemas import EvalReport
 
 DDL = """
 PRAGMA journal_mode=WAL;
@@ -38,6 +41,12 @@ CREATE TABLE IF NOT EXISTS arena_results(
  baseline TEXT REFERENCES runs ON DELETE CASCADE,
  created REAL NOT NULL, score REAL, verdict TEXT, report TEXT NOT NULL,
  PRIMARY KEY(candidate, baseline));
+CREATE TABLE IF NOT EXISTS exam_results(
+ run_id TEXT PRIMARY KEY,
+ kind TEXT NOT NULL CHECK(kind IN ('physical','human_mirror','audit')),
+ exam_id TEXT NOT NULL, mode TEXT NOT NULL, title TEXT NOT NULL, created REAL NOT NULL,
+ verdict TEXT NOT NULL, provenance TEXT NOT NULL, report TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS exam_recent ON exam_results(kind,exam_id,created DESC);
 """
 
 
@@ -145,6 +154,85 @@ class SessionStore:
                     report.verdict,
                     data,
                 ),
+            )
+
+    def save_exam(self, report: EvalReport | AuditReport) -> None:
+        """Append an immutable snapshot. Pair compatible human attempts by target geometry."""
+        with self.lock, self.db:
+            if isinstance(report, AuditReport):
+                fields = (
+                    "audit",
+                    "adversarial_blind_audit",
+                    "offline_replay",
+                    "考官自检",
+                    report.verdict,
+                )
+            else:
+                kind = "human_mirror" if report.mode == "human_mirror" else "physical"
+                fields = (
+                    kind,
+                    report.suite_name,
+                    report.mode,
+                    report.summary["title"],
+                    report.overall_status,
+                )
+                if kind == "physical" and not report.mirror:
+                    for row in self.db.execute(
+                        "SELECT report FROM exam_results WHERE kind='human_mirror' AND exam_id=? ORDER BY created DESC",
+                        (report.suite_name,),
+                    ):
+                        human = EvalReport.model_validate_json(row[0])
+                        try:
+                            report.mirror = compare(report, human)
+                        except ValueError:
+                            continue
+                        break
+            self.db.execute(
+                "INSERT INTO exam_results VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    report.run_id,
+                    *fields[:4],
+                    now_ms(),
+                    fields[4],
+                    report.provenance,
+                    report.model_dump_json(),
+                ),
+            )
+
+    def exam_library(self) -> list[dict[str, Any]]:
+        with self.lock:
+            return [
+                dict(r)
+                for r in self.db.execute(
+                    "SELECT run_id,kind,exam_id,mode,title,created,verdict,provenance FROM exam_results ORDER BY created DESC,rowid DESC"
+                )
+            ]
+
+    def exam_result(self, rid: str) -> EvalReport | AuditReport:
+        with self.lock:
+            row = self.db.execute(
+                "SELECT kind,report FROM exam_results WHERE run_id=?", (rid,)
+            ).fetchone()
+            if not row:
+                raise KeyError(rid)
+            if row[0] == "audit":
+                return AuditReport.model_validate_json(row[1])
+            return EvalReport.model_validate_json(row[1])
+
+    def latest_results(self) -> tuple[EvalReport | None, ArenaReport | None, AuditReport | None]:
+        with self.lock:
+            rows = self.exam_library()
+            machine = next((r for r in rows if r["kind"] == "physical"), None)
+            audit = next((r for r in rows if r["kind"] == "audit"), None)
+            a = self.exam_result(audit["run_id"]) if audit else None
+            p = self.exam_result(machine["run_id"]) if machine else None
+            b = self.db.execute(
+                "SELECT candidate,baseline FROM arena_results ORDER BY created DESC LIMIT 1"
+            ).fetchone()
+            return (
+                p if isinstance(p, EvalReport) else None,
+                self.result(*b) if b else None,
+                a if isinstance(a, AuditReport) else None,
             )
 
     def result(self, candidate: str, baseline: str) -> ArenaReport:

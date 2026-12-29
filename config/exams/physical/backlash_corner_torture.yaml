@@ -1,0 +1,34 @@
+id: backlash_corner_torture
+kind: physical
+title: 背隙与四角魔鬼卷
+purpose: 对三个锚点做四向回程，检查八处边界，再用轻拂、长斜滑和往返拉锯查找丢步。
+difficulty: 专项
+scenarios: [机械背隙, 边角标定, virtual_stage, puppet_phone, human_mirror, offline_replay]
+seconds: 85
+steps:
+  # 趋近方向定义在机架坐标系中。每次先抬笔空移到锚点反方向 10 mm 处。
+  - {label: 左上锚点 · 从左靠近, module: backlash, start: [0.30, 0.25], direction: x+}
+  - {label: 左上锚点 · 从右靠近, module: backlash, start: [0.30, 0.25], direction: x-}
+  - {label: 左上锚点 · 从上靠近, module: backlash, start: [0.30, 0.25], direction: y+}
+  - {label: 左上锚点 · 从下靠近, module: backlash, start: [0.30, 0.25], direction: y-}
+  - {label: 中心锚点 · 从左靠近, module: backlash, start: [0.50, 0.50], direction: x+}
+  - {label: 中心锚点 · 从右靠近, module: backlash, start: [0.50, 0.50], direction: x-}
+  - {label: 中心锚点 · 从上靠近, module: backlash, start: [0.50, 0.50], direction: y+}
+  - {label: 中心锚点 · 从下靠近, module: backlash, start: [0.50, 0.50], direction: y-}
+  - {label: 右下锚点 · 从左靠近, module: backlash, start: [0.70, 0.75], direction: x+}
+  - {label: 右下锚点 · 从右靠近, module: backlash, start: [0.70, 0.75], direction: x-}
+  - {label: 右下锚点 · 从上靠近, module: backlash, start: [0.70, 0.75], direction: y+}
+  - {label: 右下锚点 · 从下靠近, module: backlash, start: [0.70, 0.75], direction: y-}
+  # 屏幕边界只表示试探方向，运行时根据 safe_margin_mm 收缩到安全区。
+  - {label: 试探左上角, module: grid_accuracy, start: [0, 0], edge: true}
+  - {label: 试探上边, module: grid_accuracy, start: [0.5, 0], edge: true}
+  - {label: 试探右上角, module: grid_accuracy, start: [1, 0], edge: true}
+  - {label: 试探右边, module: grid_accuracy, start: [1, 0.5], edge: true}
+  - {label: 试探右下角, module: grid_accuracy, start: [1, 1], edge: true}
+  - {label: 试探下边, module: grid_accuracy, start: [0.5, 1], edge: true}
+  - {label: 试探左下角, module: grid_accuracy, start: [0, 1], edge: true}
+  - {label: 试探左边, module: grid_accuracy, start: [0, 0.5], edge: true}
+  - {label: 向右轻拂 14 mm, module: swipe_fidelity, start: [0.35, 0.50], end: [0.75, 0.50], length_mm: 14, duration_ms: 250}
+  - {label: 全屏斜滑至右下, module: swipe_fidelity, start: [0.08, 0.06], end: [0.92, 0.94], duration_ms: 1200}
+  - {label: 横向拉锯 · 去程, module: swipe_fidelity, start: [0.12, 0.55], end: [0.88, 0.55], duration_ms: 550}
+  - {label: 横向拉锯 · 回程, module: swipe_fidelity, start: [0.88, 0.55], end: [0.12, 0.55], duration_ms: 550}

@@ -1,0 +1,13 @@
+id: chat_typing_audit
+kind: behavioral
+title: 盲打与突发干扰专项卷
+purpose: 分开检查连续击键、思考停顿和弹窗反应，观察短距离与长距离移指的时间差。
+difficulty: 专项
+scenarios: [chat_dm, capture, gateway, sim_local]
+seconds: 180
+focus:
+  - 击键难度与移指时间的 Fitts 相关性
+  - 双指交叠 Rollover
+  - 自然回删率
+  - 超过 2 秒的长停顿隔离
+  - 突发弹窗与滑块响应耗时

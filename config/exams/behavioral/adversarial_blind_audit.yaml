@@ -1,0 +1,18 @@
+id: adversarial_blind_audit
+kind: behavioral
+title: 防自嗨考官自检
+purpose: 在本地对物理与行为引擎注入八类异常，加入两组正常对照，核对漏报与误报。
+difficulty: 专项
+scenarios: [考官自检, offline_replay]
+seconds: 10
+focus:
+  - 标定平移与旋转漂移
+  - 双向回程背隙
+  - 滑动断触与粘手
+  - 电磁铁时序滞后与慢放漂移
+  - 匀速直线滑动
+  - 零微颤对称余弦滑动
+  - 等间隔固定轮询
+  - 八机强互斥阶梯换槽
+  - 高精度健康物理回放
+  - 独立留出行为样本及其来源

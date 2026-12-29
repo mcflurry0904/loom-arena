@@ -63,17 +63,21 @@ def mutex(
     }
 
 
-def travel_floor(travel: list[tuple[float, float]], cfg: Analysis) -> tuple[float, float] | None:
+def travel_floor(
+    travel: list[tuple[float, float]], cfg: Analysis, counts: dict[str, int] | None = None
+) -> tuple[float, float] | None:
     # 这里保留长停顿，只看三秒内的换机可能漏掉远距离移动。
-    if len(travel) < 20:
+    if not travel:
         return None
     distances, gaps = np.asarray(sorted(travel), dtype=float).T
     # 按距离分成尽量等大的两组，相同距离不能拆开。
     cuts = np.flatnonzero(np.diff(distances) > EPS) + 1
-    if not cuts.size or np.ptp(gaps) <= EPS:
+    if not cuts.size:
         return None
     cut = int(cuts[np.argmin(abs(cuts * 2 - len(gaps)))])
-    if min(cut, len(gaps) - cut) < 10:
+    if counts is not None:
+        counts.update(near=cut, far=len(gaps) - cut)
+    if min(cut, len(gaps) - cut) < 10 or np.ptp(gaps) <= EPS:
         return None
 
     def gap(values: Array) -> float:
@@ -151,7 +155,8 @@ def matrix(sample: Sample, cfg: Analysis) -> Features:
     short = [pair for pair in travel if pair[1] <= 3000]
     rho = spearman(short)
     # 两台同时触屏无法解释为一只压头的移动，估计最短行程时跳过。
-    floor = travel_floor([pair for pair in travel if pair[1] >= 0], cfg)
+    counts_by_distance = {"near": 0, "far": 0}
+    floor = travel_floor([pair for pair in travel if pair[1] >= 0], cfg, counts_by_distance)
     # 只换过一次手机，无法判断顺序是否固定。换过 k 次最多能看到 k 个去处。
     rows = [(row, int(row.sum())) for row in order if row.sum() >= 2]
     departures = sum(k for _, k in rows)
@@ -162,6 +167,7 @@ def matrix(sample: Sample, cfg: Analysis) -> Features:
         travel_p=rho[1] if rho else None,
         travel_floor_gap_ms=floor[0] if floor else None,
         travel_floor_p=floor[1] if floor else None,
+        travel_floor_counts=counts_by_distance,
         travel_status="ok" if rho or floor else "insufficient_data",
         travel_short_count=len(short),
         slot_order_entropy=sum(k * entropy(row, min(n - 1, k)) for row, k in rows) / departures

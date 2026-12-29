@@ -271,6 +271,8 @@ async def run_exam(
                 if target:
                     _human_strokes(group, await target.collect(len(group)))
             actions.extend(group)
+            if mode == "offline_replay" and not notify:
+                continue
             result = await asyncio.to_thread(evaluate, group, slots)
             errors = [a.metrics.get("error_px") for a in group]
             feedback: Data = {

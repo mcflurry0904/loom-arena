@@ -73,6 +73,7 @@ def keystrokes(rows: list[dict[str, Any]]) -> dict[str, Any]:
         "status": "ok",
         "backspace_rate": sum(bool(r.get("is_backspace")) for r in rows) / len(rows),
         "active_flight_count": len(flights),
+        "fitts_pair_count": len(pairs),
         "rollover_rate": rollovers / total_flights if total_flights else 0.0,
         "long_pause_rate": long_pauses / total_flights if total_flights else 0.0,
     }

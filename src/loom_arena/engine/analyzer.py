@@ -6,13 +6,16 @@ from ..config import Analysis
 from ..models import ArenaReport, Drift
 from ..storage import SessionStore
 from .features import Sample
+from .health import provenance, sample_health
 from .layer1_micro import micro
 from .layer2_session import session_features
 from .layer3_matrix import matrix
 from .scorer import ensemble, hints, score_matrix, score_micro, score_session
 
 
-def analyze(store: SessionStore, baseline_id: str, candidate_id: str, cfg: Analysis) -> ArenaReport:
+def analyze(
+    store: SessionStore, baseline_id: str, candidate_id: str, cfg: Analysis, exam_id: str = ""
+) -> ArenaReport:
     baseline = store.get_run(baseline_id)
     candidate = store.get_run(candidate_id)
     if baseline.role != "human_baseline" or baseline_id == candidate_id:
@@ -48,7 +51,13 @@ def analyze(store: SessionStore, baseline_id: str, candidate_id: str, cfg: Analy
     weights = {key: w / sum(available.values()) for key, w in available.items()}
     total = sum((layers[k].score or 0.0) * w for k, w in weights.items()) if weights else None
     thresholds = cfg.verdict_thresholds
+    # 只有在分数和权重已确定后，报告才按考卷整理证据、核对采集渠道。
+    level, banner = provenance(baseline, candidate, test)
     return ArenaReport(
+        provenance=level,
+        banner=banner,
+        health=sample_health(exam_id, baseline, b1, test, c1, c2, c3, ml, cfg),
+        exam_id=exam_id,
         baseline=baseline,
         candidate=candidate,
         baseline_source=baseline.baseline_source,

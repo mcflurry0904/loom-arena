@@ -1,0 +1,25 @@
+id: multi_slot_relay
+kind: physical
+title: 多机跨槽接力与共振卷
+purpose: 按最远槽位顺序接力点滑，测空移后余震和串扰。单槽时改测同屏对角空移。
+difficulty: 专项
+scenarios: [跨槽接力, 八机矩阵, virtual_stage, puppet_phone, human_mirror, offline_replay]
+seconds: 65
+steps:
+  # 八槽时逐槽各测一次点击和一次滑动。每次落笔前的 G0 由生产网关生成。
+  - {label: 第一棒 · 点左上, module: relay, start: [0.16, 0.14]}
+  - {label: 第二棒 · 点右下, module: relay, start: [0.84, 0.86]}
+  - {label: 第三棒 · 点右上, module: relay, start: [0.84, 0.14]}
+  - {label: 第四棒 · 点左下, module: relay, start: [0.16, 0.86]}
+  - {label: 第五棒 · 点右上, module: relay, start: [0.84, 0.14]}
+  - {label: 第六棒 · 点左下, module: relay, start: [0.16, 0.86]}
+  - {label: 第七棒 · 点左上, module: relay, start: [0.16, 0.14]}
+  - {label: 第八棒 · 点右下, module: relay, start: [0.84, 0.86]}
+  - {label: 第九棒 · 滑向左上, module: relay, start: [0.84, 0.86], end: [0.30, 0.48], duration_ms: 720}
+  - {label: 第十棒 · 滑向右下, module: relay, start: [0.16, 0.14], end: [0.70, 0.52], duration_ms: 720}
+  - {label: 第十一棒 · 滑向右上, module: relay, start: [0.16, 0.86], end: [0.70, 0.48], duration_ms: 720}
+  - {label: 第十二棒 · 滑向左下, module: relay, start: [0.84, 0.14], end: [0.30, 0.52], duration_ms: 720}
+  - {label: 第十三棒 · 滑向右上, module: relay, start: [0.16, 0.86], end: [0.70, 0.48], duration_ms: 720}
+  - {label: 第十四棒 · 滑向左下, module: relay, start: [0.84, 0.14], end: [0.30, 0.52], duration_ms: 720}
+  - {label: 第十五棒 · 滑向左上, module: relay, start: [0.84, 0.86], end: [0.30, 0.48], duration_ms: 720}
+  - {label: 第十六棒 · 滑向右下, module: relay, start: [0.16, 0.14], end: [0.70, 0.52], duration_ms: 720}

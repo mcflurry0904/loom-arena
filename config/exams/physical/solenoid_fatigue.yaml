@@ -1,0 +1,26 @@
+id: solenoid_fatigue
+kind: physical
+title: 电磁铁脉宽与连点耐力卷
+purpose: 七档脉宽各测两次，按实际规划估计触发下界，再用三档连点检查漏点与粘连。
+difficulty: 专项
+scenarios: [电磁铁校准, 高频连点, virtual_stage, puppet_phone, human_mirror, offline_replay]
+seconds: 55
+steps:
+  # 下列脉宽为请求值。生产 profile 会改变脉宽，回归与死区只用 L2 实际值。
+  - {label: 轻按 30 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 30}
+  - {label: 再按 30 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 30}
+  - {label: 轻按 45 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 45}
+  - {label: 再按 45 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 45}
+  - {label: 轻按 60 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 60}
+  - {label: 再按 60 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 60}
+  - {label: 短按 85 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 85}
+  - {label: 再按 85 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 85}
+  - {label: 按住 150 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 150}
+  - {label: 再按 150 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 150}
+  - {label: 按住 300 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 300}
+  - {label: 再按 300 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 300}
+  - {label: 按住 500 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 500}
+  - {label: 再按 500 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 500}
+  - {label: 双击 · 间隔 260 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 60, count: 2, interval_ms: 260}
+  - {label: 三连击 · 间隔 180 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 60, count: 3, interval_ms: 180}
+  - {label: 八连击 · 间隔 130 ms, module: timing_solenoid, start: [0.50, 0.50], duration_ms: 60, count: 8, interval_ms: 130}
