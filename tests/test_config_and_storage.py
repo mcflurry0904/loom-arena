@@ -54,6 +54,20 @@ def test_workspace_overlay(tmp_path, monkeypatch):
     assert web.cloth.interference.default_probability == 0.15
     assert web.arena.port == 18791 and web.arena.host == "127.0.0.1"
     assert load_config(overlay, "virtual").gateway.base_url == cfg.gateway.base_url
+    assert cfg.weaver_url is None
+    overlay.write_text(
+        "base_config: ../../loom-arena/config/arena.yaml\n"
+        "weaver_url: 'http://127.0.0.1:8790'\n",
+        encoding="utf8",
+    )
+    assert load_config(overlay).weaver_url == "http://127.0.0.1:8790"
+    overlay.write_text(
+        "base_config: ../../loom-arena/config/arena.yaml\n"
+        "weaver_url: 'ftp://127.0.0.1:8790'\n",
+        encoding="utf8",
+    )
+    with pytest.raises(ValueError):
+        load_config(overlay)
     overlay.write_text("base_config: loom-arena.yaml", encoding="utf8")
     with pytest.raises(ValueError, match="Nested"):
         load_config(overlay)

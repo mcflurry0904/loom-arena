@@ -91,7 +91,7 @@ def _phone(port: int, exam: Exam, mode: Mode, slot: str) -> EvalReport:
                 if report.run_id != run_id or report.mode != mode or report.suite_name != exam.id:
                     raise RuntimeError("返回记录与考试不一致")
                 return report
-            if job["phase"] not in ("running", "grading"):
+            if job["phase"] not in ("preparing", "running", "grading"):
                 raise RuntimeError(job.get("error") or "考试已中止")
             current = job.get("current")
             if current and current["step"] != last_step:

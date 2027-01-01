@@ -90,6 +90,7 @@ def test_cli_mobile_job_fetches_once_without_local_duplicate(cfg, tmp_path, monk
     calls = []
     queue = [
         {"id": "job"},
+        {"id": "job", "phase": "preparing"},
         {"id": "job", "phase": "running", "current": {"step": 4, "total": 9, "label": "点击"}},
         {"id": "job", "phase": "grading"},
         {"id": "job", "phase": "done", "run_id": record.run_id},
@@ -127,6 +128,7 @@ def test_cli_mobile_job_fetches_once_without_local_duplicate(cfg, tmp_path, monk
     assert "4/9" in output and record.run_id in output
     assert calls == [
         ("POST", "/api/v1/console/physical"),
+        ("GET", "/api/v1/console/jobs"),
         ("GET", "/api/v1/console/jobs"),
         ("GET", "/api/v1/console/jobs"),
         ("GET", "/api/v1/console/jobs"),

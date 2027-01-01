@@ -162,6 +162,31 @@ def phone_hosts(bind: str) -> list[str]:
     ]
 
 
+async def ensure_weaver_standby(cfg: ArenaConfig) -> None:
+    if not cfg.weaver_url:
+        return
+    url = f"{cfg.weaver_url.rstrip('/')}/health"
+    try:
+        async with httpx.AsyncClient(timeout=2.0, trust_env=False) as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+            data = resp.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(409, "无法确认 Weaver 待命状态，请先确认 Weaver 在线且处于待命") from exc
+    if not isinstance(data, dict):
+        raise HTTPException(409, "Weaver 健康检查返回格式无效，禁止驱动机柜")
+    if not (
+        data.get("standby") is True
+        and data.get("auto_cruise_enabled") is False
+        and data.get("breaker") == "CLOSED"
+    ):
+        raise HTTPException(
+            409,
+            "Weaver 当前未处于待命状态（需 standby=true、auto_cruise_enabled=false、breaker=CLOSED），"
+            "请先将 Weaver 切为待命再启动",
+        )
+
+
 async def environment(cfg: ArenaConfig) -> dict[str, Any]:
     gateway = cfg.gateway
     async with httpx.AsyncClient(timeout=1.5, trust_env=False) as client:
@@ -172,10 +197,17 @@ async def environment(cfg: ArenaConfig) -> dict[str, Any]:
             except (httpx.HTTPError, ValueError):
                 return None
 
-        stage, rack = await asyncio.gather(
-            read(cfg.virtual_stage.http_base_url.rstrip("/") + "/api/slots"),
-            read(f"{gateway.base_url.rstrip('/')}/api/v1/racks/{gateway.rack_id}/status"),
-        )
+        stage_req = read(cfg.virtual_stage.http_base_url.rstrip("/") + "/api/slots")
+        rack_req = read(f"{gateway.base_url.rstrip('/')}/api/v1/racks/{gateway.rack_id}/status")
+        if cfg.weaver_url:
+            stage, rack, weaver = await asyncio.gather(
+                stage_req,
+                rack_req,
+                read(f"{cfg.weaver_url.rstrip('/')}/health"),
+            )
+        else:
+            stage, rack = await asyncio.gather(stage_req, rack_req)
+            weaver = None
     slots = (
         [s["slot_id"] for s in stage if isinstance(s, dict) and s.get("slot_id")]
         if isinstance(stage, list)
@@ -199,6 +231,39 @@ async def environment(cfg: ArenaConfig) -> dict[str, Any]:
             and not rack.get("read_only")
             and not rack.get("readonly")
         )
+    if cfg.weaver_url:
+        if not isinstance(weaver, dict):
+            w_status = "offline"
+            w_standby = False
+            w_hint = "Weaver 未连接或健康检查失败，主动驱臂任务将被拒绝"
+        elif (
+            weaver.get("standby") is True
+            and weaver.get("auto_cruise_enabled") is False
+            and weaver.get("breaker") == "CLOSED"
+        ):
+            w_status = "standby"
+            w_standby = True
+            w_hint = "Weaver 已待命，可安全启动主动驱臂任务"
+        else:
+            w_status = "busy"
+            w_standby = False
+            w_hint = (
+                "Weaver 未处于待命状态"
+                f"（standby={bool(weaver.get('standby'))}, "
+                f"auto_cruise_enabled={bool(weaver.get('auto_cruise_enabled'))}, "
+                f"breaker={weaver.get('breaker', 'unknown')}），"
+                "请先将 Weaver 切为待命"
+            )
+        result["weaver"] = {
+            "status": w_status,
+            "standby": w_standby,
+            "auto_cruise_enabled": (
+                weaver.get("auto_cruise_enabled") if isinstance(weaver, dict) else None
+            ),
+            "breaker": weaver.get("breaker") if isinstance(weaver, dict) else None,
+            "run_mode": weaver.get("run_mode") if isinstance(weaver, dict) else None,
+            "hint": w_hint,
+        }
     return result
 
 
@@ -285,6 +350,8 @@ class Desk:
             if self.busy:
                 raise HTTPException(409, "已有考试在进行，请等它结束。")
             await asyncio.to_thread(self.validate, exam)
+            if exam.mode == "gateway":
+                await ensure_weaver_standby(self.cfg)
             self.stop = asyncio.Event()
             return self.launch(
                 self.execute(exam),

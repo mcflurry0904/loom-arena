@@ -2,15 +2,17 @@
 
 import asyncio
 import logging
+import math
 from contextlib import suppress
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from pydantic import Field
+from websockets.exceptions import ConnectionClosed
 
 from .config import Config
-from .console import Desk, local_only
+from .console import Desk, ensure_weaver_standby, local_only
 from .exams.registry import get_exam
 from .models import now_ms
 from .physical.clock_sync import CLOCK_ROUNDS, estimate_clock
@@ -23,7 +25,7 @@ from .web import page
 
 SlotId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 Screen = Annotated[int, Field(ge=100, le=16384)]
-CLOSED = (WebSocketDisconnect, RuntimeError, OSError)
+CLOSED = (WebSocketDisconnect, RuntimeError, OSError, ConnectionClosed)
 
 
 class Hello(Config):
@@ -97,6 +99,7 @@ class Device:
             return  # ignore delayed samples from the previous question
         w, h = self.screen
         sx, sy = w / self.hello.width, h / self.hello.height
+        scale = math.sqrt(sx * sy)
         points = []
         for raw in rows:
             row = ScreenPoint.model_validate(raw)
@@ -111,6 +114,10 @@ class Device:
             ):
                 continue
             self.received[row.pointer_id] = t
+            major = row.touch_major * scale if row.touch_major else None
+            minor = row.touch_minor * scale if row.touch_minor else None
+            if major is not None and minor is not None and minor > major:
+                major, minor = minor, major
             points.append(
                 RawTouchEvent(
                     slot_id=self.hello.slot_id,
@@ -120,8 +127,8 @@ class Device:
                     y_px=row.y_px * sy,
                     t_client_ms=row.ts_ms if row.ts_ms is not None else now,
                     t_host_ms=t,
-                    touch_major=row.touch_major * sx if row.touch_major else None,
-                    touch_minor=row.touch_minor * sy if row.touch_minor else None,
+                    touch_major=major,
+                    touch_minor=minor,
                     pressure=row.pressure,
                     source="native_bridge" if row.native else "puppet_phone",
                 )
@@ -181,7 +188,14 @@ class Phones:
             raise HTTPException(409, "体能考进行中")
         if body.run_id and self.desk.db.get_run(body.run_id).baseline_source != "recorded_human":
             raise ValueError("请选择真人标准卷")
-        await self.online[slot].phone.send({"type": "switch_mode", **body.model_dump()})
+        device = self.online[slot]
+        try:
+            await device.phone.send({"type": "switch_mode", **body.model_dump()})
+        except CLOSED as exc:
+            device.phone.close()
+            if self.online.get(slot) is device:
+                self.online.pop(slot, None)
+            raise HTTPException(409, "手机连接已断开") from exc
 
     async def start(self, body: Start) -> Data:
         desk = self.desk
@@ -190,6 +204,8 @@ class Phones:
                 raise HTTPException(409, "已有考试正在进行")
             if get_exam(body.exam).kind != "physical":
                 raise ValueError("请选择体能卷")
+            if body.mode in ("puppet_phone", "virtual_stage"):
+                await ensure_weaver_standby(desk.cfg)
             devices = {k: d for k, d in self.online.items() if d.hello.mode == "puppet"}
             if body.mode in ("puppet_phone", "human_mirror"):
                 if body.slot_id not in devices:
@@ -200,7 +216,7 @@ class Phones:
                 self.run(body, devices),
                 "physical",
                 "正在检查槽位并准备题目",
-                phase="running",
+                phase="preparing",
                 exam=body.exam,
                 execution=body.mode,
                 events=[],
@@ -214,6 +230,7 @@ class Phones:
         async def notify(msg: Data) -> None:
             job["events"].append(msg)
             if msg["type"] == "step_prompt":
+                job["phase"] = "running"
                 job["current"] = msg
                 job["detail"] = f"第 {msg['step']}/{msg['total']} 题 · {msg['label']}"
                 key = msg["intent"]["phone_id"]

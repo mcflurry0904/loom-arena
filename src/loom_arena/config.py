@@ -117,6 +117,7 @@ class ArenaConfig(Config):
     cloth: Cloth
     analysis: Analysis
     probe: Probe = Probe()
+    weaver_url: Annotated[str, Field(pattern=r"^https?://[^/]+")] | None = None
 
 
 class Scheduling(Config):

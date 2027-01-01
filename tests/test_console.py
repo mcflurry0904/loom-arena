@@ -502,3 +502,79 @@ def test_gateway_preflight_missing_slots_error(monkeypatch):
         assert "启动前校验失败" in job["error"]
         assert "缺少配置槽位" in job["error"]
         assert "Missing slots" in job["error"]
+
+
+@pytest.mark.parametrize(
+    ("weaver_payload", "expected_status", "expected_standby", "should_allow"),
+    [
+        (None, "offline", False, False),
+        (
+            {"standby": False, "auto_cruise_enabled": False, "breaker": "CLOSED", "run_mode": "autopilot"},
+            "busy",
+            False,
+            False,
+        ),
+        (
+            {"standby": True, "auto_cruise_enabled": True, "breaker": "CLOSED", "run_mode": "standby"},
+            "busy",
+            False,
+            False,
+        ),
+        (
+            {"standby": True, "auto_cruise_enabled": False, "breaker": "OPEN", "run_mode": "standby"},
+            "busy",
+            False,
+            False,
+        ),
+        (
+            {"standby": True, "auto_cruise_enabled": False, "breaker": "CLOSED", "run_mode": "standby"},
+            "standby",
+            True,
+            True,
+        ),
+    ],
+)
+def test_gateway_start_and_environment_check_weaver_standby(
+    monkeypatch, weaver_payload, expected_status, expected_standby, should_allow
+):
+    cfg = load_config()
+    cfg.weaver_url = "http://127.0.0.1:8790"
+    trust_env_flags = []
+
+    def handle(request):
+        if request.url.port == 8790 and request.url.path == "/health":
+            if weaver_payload is None:
+                raise httpx.ConnectError("weaver offline")
+            return httpx.Response(200, json=weaver_payload)
+        if request.url.path == "/api/slots":
+            return httpx.Response(200, json=[SLOT])
+        if request.url.path.endswith("/status"):
+            return httpx.Response(200, json={"driver": "virtual", "state": "idle"})
+        return httpx.Response(200, json={"slots": [SLOT]})
+
+    orig_client = httpx.AsyncClient
+
+    def mock_client(**kwargs):
+        trust_env_flags.append(kwargs.get("trust_env"))
+        kwargs["transport"] = httpx.MockTransport(handle)
+        return orig_client(**kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", mock_client)
+    with SessionStore(":memory:") as db, local_client(create_app(cfg, db)) as c:
+        rid, sid = phone(db)
+        tap(db, sid)
+        db.end_session(sid)
+
+        env = c.get(API + "environment").json()
+        assert env["weaver"]["status"] == expected_status
+        assert env["weaver"]["standby"] is expected_standby
+        assert env["weaver"]["hint"]
+
+        resp = c.post(API + "jobs", json={"mode": "gateway", "baseline": rid})
+        if should_allow:
+            assert resp.status_code == 202
+            wait(c, "failed")  # missing remaining slots from SLOT fixture, reaches runner
+        else:
+            assert resp.status_code == 409
+            assert "Weaver" in resp.json()["detail"]
+        assert all(flag is False for flag in trust_env_flags)
