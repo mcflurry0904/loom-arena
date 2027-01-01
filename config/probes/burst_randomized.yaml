@@ -11,7 +11,7 @@ probe:
     inter_slot_extra_pause_sec: [0.8, 3.5]
     content_adaptive: true
   kinematics_sim:
-    # 仅在 sim_local 模式使用；gateway 模式由真实 loom-motion 决定轨迹
+    # 仅在 sim_local 模式使用；gateway 模式由真实 loom-gateway (loom_gateway.motion) 决定轨迹
     bezier_smooth_only: false
     tremor_amplitude_px: 1.15
     tap_sigma_px: 26.0

@@ -18,7 +18,7 @@
 
 ## 10 条不可违背的工程红线
 
-1. **绝对零侵入上游仓库**。所有修改留在 `loom-arena` 内。同级 `loom-motion`、`loom-gateway`、`virtual-loom-3d`、`loom-eval`、`weaver` 和 `loom-workspace` 等仓库禁止写入。跨服务联动只用标准 HTTP/WebSocket。不得依赖同级 Python 包，投影使用本仓库纯 NumPy 的 Hartley 归一化四点 DLT。
+1. **绝对零侵入上游与同级仓库**。日常开发所有修改留在 `loom-arena` 内，同级活跃仓库（`loom-gateway`、`virtual-loom-3d`、`magic-cloth`、`loom-cog`、`weaver`、`loom-workspace`）默认禁止写入（除非用户明确要求跨仓修改）。跨服务联动只用标准 HTTP/WebSocket。不得依赖同级 Python 包，投影使用本仓库纯 NumPy 的 Hartley 归一化四点 DLT。
 2. **先核查真实协议**。修改 `GatewayClient` 和 `VirtualStageBridge` 前，核对本仓库的接口说明、适配代码与契约测试。重点检查 `POST /api/v1/racks/{rack_id}/actions`、`GET /api/v1/racks/{rack_id}/slots`、`/ws/mock-phone/{slot_id}`（含 `ts_ms`）及 `/ws/stage` 字段，不猜测上游实现。
 3. **保持 Magic Cloth 场景与采集解耦**。
    - `frontend/src/cloth/swipe.ts` 与 `chat.ts` 只处理本地模拟场景，不依赖评分、账号服务或考场 WebSocket。两者通过 `cloth:event` 派发交互事件。独立 SDK 入口 `arena-bridge.ts` 生成普通脚本，保留 `/sdk/arena-bridge.js` 和 `/cloth/layout.json`。
@@ -36,7 +36,7 @@
    - 严禁“糊弄式 if/else 打分”；所有边界情况（如样本量过少、方差为 0、单设备运行无法算 L3 互斥、缺少真机 `touchMajor`）必须优雅降级并明确标注状态（`insufficient_data` / `not_applicable`），严禁抛出 `NaN`、`Inf` 或 `LinAlgError` 崩掉整份报告。
 6. **严禁伪造“真人基线”标签**：内置离线演示/单测允许提供合成人类参考数据生成器，但在数据库与报告中必须明确标记 `baseline_source = "synthetic_reference"` 并给出醒目提示，绝不冒充真实录制的人类数据（`recorded_human`）。
    - 硬件来源、逐笔核验的 Weaver 旁路、舞台、探针与合成数据必须如实分级，JSON 和 HTML 均保留溯源。`run_name`、`strategy_name`、`source_label`、`suite_id` 等描述字段不参与物理指标、评分或阈值选择。改名与换标签的不变性须有回归测试。有效滑动不足时显示缺口及补录路径，ML 至少需要标准卷 20 条和待测卷 6 条。
-7. **端口、权限与历史数据兼容**。`loom-arena` 默认监听 **`8790`**，禁止占用 `8760`（gateway）、`8761`（GRBL）、`8770`（virtual-loom-3d）或 `8780`（旧 loom-eval）。保留工作区 `base_config` 覆盖与常用端口 8791，尊重显式配置。
+7. **端口、权限与历史数据兼容**。`loom-arena` 默认监听 **`8790`**，禁止占用 `8760`（`loom-gateway`）、`8761`（虚拟 GRBL TCP）、`8770`（`virtual-loom-3d`）、`8795`（`magic-cloth`）或历史保留端口 `8780`（原独立物理评测服务已合入本仓库 `src/loom_arena/physical/`）。保留工作区 `base_config` 覆盖与常用端口 8791，尊重显式配置。
    - 管理、发考、遥控、注入、报告、删除和完整配置接口须走 `local_only`。手机入口与采集协议允许可信局域网接入，禁止将接收到的手机消息当作发考请求。
    - 保留原 CLI 与 `arena_report.json` 核心字段。SQLite 只增量迁移，以旧库回归核对历史记录，并检查 `PRAGMA integrity_check` 返回 `ok`、`PRAGMA foreign_key_check` 返回空集。
 8. **报告必须遵守白底极简工程风且彻底离线**：
@@ -50,4 +50,23 @@
     - 机械贝塞尔滑屏 + 固定截断点击 + 固定轮询 + 8 机顺次互斥切换 → 必须被判 `HIGH_RISK`（综合风险分 ≥ 70），且 L1/L2/L3 均能点名真实病因。
     - 独立分布的合成拟人基线切分验证（Hold-out Human vs Human）→ 必须稳定判 `PASS`（综合风险分 ≤ 35）。
     - `burst_randomized` 策略相比 `naive_round_robin` 策略 → `diff` 必须能定量观测到 L2/L3 风险下降。
-    - 自检使用原始测量程序，在故障样本上要求 4 类物理 `FAIL` 和 4 类行为单层 `HIGH_RISK`，两个正常对照均须 `PASS`。优先选真人留出，合成回退须说明缺口。不得用样本名或真值改写结果。
+    - 自检使用原始测量程序，在故障样本上要求 4 类物理 `FAIL` 和 4 类行为单层 `HIGH_RISK`，两个正常对照均须 `PASS`。优先选真人留出，合成回退须说明缺口。不得用样本名或真值改写结果。注意 `total_score` 为风险分（越低越优）。
+
+---
+
+## Windows 验收命令（原生 `pwsh`）
+
+在 `C:\repo\loom-arena` 根目录运行：
+
+```powershell
+C:\repo\loom-arena\.venv\Scripts\ruff.exe check src tests
+C:\repo\loom-arena\.venv\Scripts\mypy.exe src
+C:\repo\loom-arena\.venv\Scripts\loom-arena.exe validate-config
+C:\repo\loom-arena\.venv\Scripts\loom-arena.exe validate-config --preset virtual
+C:\repo\loom-arena\.venv\Scripts\loom-arena.exe validate-config --preset cloth_web
+C:\repo\loom-arena\.venv\Scripts\pytest.exe -q
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend test
+npm --prefix frontend run build
+```
