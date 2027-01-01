@@ -34,7 +34,7 @@ export class Boundary extends Component<Props, { failed: boolean }> {
               else window.location.replace('/')
             }}
           >
-            {this.props.onBack ? '返回上一页' : '返回工作台'}
+            {this.props.onBack ? '返回上一页' : '返回仿人评测'}
           </Button>
         </div>
       </section>

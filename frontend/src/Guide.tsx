@@ -12,22 +12,22 @@ import { Boundary } from './Boundary'
 
 const terms = {
   physical: [
-    '体能考',
+    '硬件校准',
     '检查机器点得准不准、滑动会不会断、按压时长对不对。无需真人标准卷。',
-    '仅「手机扫码活体」会驱动实体机架。',
+    '仅「真机靶纸」会驱动实体机架。',
   ],
   behavior: [
-    '仿人考',
+    '仿人评测',
     '把机器刷卡、聊天和换设备的节奏与参考卷对照。分数越高，差异越大。',
     '考场不会驱动实体机架。',
   ],
   baseline: [
     '真人标准卷',
-    '你平时刷卡、聊天留下的自然动作，供仿人考作参考。下次可以继续补录。',
+    '你平时刷卡、聊天留下的自然动作，供仿人评测作参考。下次可以继续补录。',
     '只记录手机操作，不控制机械臂。',
   ],
   puppet_phone: [
-    '手机扫码活体',
+    '真机靶纸',
     '把手机固定在机架上，打开显示目标的靶纸，测量机械臂真实触点。活体指逐题响应，不做人脸识别。',
     '开考会驱动实体机架，先检查槽号、标定和行程净空。',
   ],
@@ -53,7 +53,7 @@ const terms = {
   ],
   offline_replay: [
     '离线快速体验',
-    '用本地生成的触点演示体能考试和报告。',
+    '用本地生成的触点演示硬件校准和报告。',
     '不用接设备，不会驱动机械臂。',
   ],
   sim_local: [
@@ -143,11 +143,11 @@ export function Guide() {
             <div className="three-ways">
               <div>
                 <AimOutlined />
-                点得准吗？<strong>体能考</strong>
+                点得准吗？<strong>硬件校准</strong>
               </div>
               <div>
                 <UserOutlined />
-                像真人吗？<strong>仿人考</strong>
+                像真人吗？<strong>仿人评测</strong>
               </div>
               <div>
                 <SafetyCertificateOutlined />
@@ -156,16 +156,16 @@ export function Guide() {
             </div>
             <div className="equipment">
               <p>
-                <strong>只有电脑</strong>选「先试一试」，看示例报告或查考官。
+                <strong>只有电脑</strong>打开右上角「开发与自检」，试跑示例或查考官。
               </p>
               <p>
-                <strong>有手机</strong>自然刷卡录标准卷，或跟着靶纸做人手挑战。
+                <strong>有手机</strong>在「仿人评测」里自然刷卡、聊天，留下标准答案。
               </p>
               <p>
                 <strong>有 3D 舞台</strong>接虚拟网关测执行，或旁听 Weaver 跑任务。
               </p>
               <p>
-                <strong>有实体机架</strong>固定并标定手机，再选「手机扫码活体」。
+                <strong>有实体机架</strong>固定并标定手机，再选「真机靶纸」。
               </p>
             </div>
             <h2>术语速查</h2>

@@ -11,7 +11,7 @@
     "node_modules/react-dom",
     "node_modules/scheduler"
   ],
-  "assets/primitives-BhFUP976.js": [
+  "assets/primitives-DZb0uapT.js": [
     "node_modules/@ant-design/colors",
     "node_modules/@ant-design/cssinjs",
     "node_modules/@ant-design/cssinjs-utils",
@@ -99,7 +99,7 @@
     "src/cloth/landscape.ts",
     "src/cloth/layout.ts"
   ],
-  "assets/index-Cl05YLK0.js": [
+  "assets/index-BPncysPA.js": [
     "index.html",
     "node_modules/@babel/runtime",
     "node_modules/@tanstack/query-core",
@@ -111,15 +111,14 @@
     "src/api/client.ts",
     "src/api/hooks.ts",
     "src/api/http.ts",
-    "src/archive/Recent.tsx",
     "src/archive/records.ts",
     "src/common.tsx",
     "src/main.tsx",
     "src/navigation.ts",
+    "src/session/Live.tsx",
     "src/session/PhoneDesk.tsx",
     "src/session/Slots.tsx",
     "src/style.css",
-    "src/workbench/Diagram.tsx",
     "src/workbench/Guided.tsx",
     "src/workbench/Recording.tsx",
     "src/workbench/Workbench.tsx",
@@ -149,34 +148,49 @@
   "assets/channel-CmNGC_D4.js": [
     "src/mobile/channel.ts"
   ],
-  "assets/Archive-DSVEuIL1.js": [
+  "assets/Archive-BiHaST0s.js": [
     "node_modules/antd",
-    "src/archive/Archive.tsx"
+    "src/archive/Archive.tsx",
+    "src/archive/RecordCells.tsx"
   ],
-  "assets/Lessons-T46w7JRj.js": [
+  "assets/Lessons-Dsh9iOOg.js": [
     "src/insights/Lessons.tsx"
   ],
-  "assets/Report-DMD1bqEd.js": [
-    "node_modules/antd",
+  "assets/Report-Bk7kjJFq.js": [
     "src/insights/Charts.tsx",
     "src/insights/Diagnostics.tsx",
     "src/insights/Report.tsx",
-    "src/insights/math.ts",
-    "src/insights/snapshot.ts"
+    "src/insights/math.ts"
   ],
-  "assets/insights-CrQkKCG3.js": [
+  "assets/Formula-fYxyzOoE.js": [
     "node_modules/antd",
-    "src/insights/Formula.tsx",
-    "src/insights/experiments.ts",
-    "src/insights/insights.css"
+    "src/insights/Formula.tsx"
   ],
-  "assets/Pair-Iw6xjXd4.js": [
+  "assets/Pair-7sPwnr3k.js": [
     "src/workbench/Pair.tsx"
   ],
-  "assets/Compare-Diqr0Kiq.js": [
-    "src/archive/Compare.tsx"
+  "assets/Compare-C13aQLv_.js": [
+    "node_modules/antd",
+    "src/archive/Compare.tsx",
+    "src/archive/Summaries.tsx"
   ],
-  "assets/Live-COxHKL_K.js": [
-    "src/session/Live.tsx"
+  "assets/Hardware-C-pzxCRq.js": [
+    "src/workbench/Diagram.tsx",
+    "src/workbench/Hardware.tsx"
+  ],
+  "assets/index-COPoEq6Y.js": [
+    "node_modules/antd"
+  ],
+  "assets/Checkup-B-vXE5Rz.js": [
+    "src/insights/Checkup.tsx"
+  ],
+  "assets/ReportParts-Da-UnDi0.js": [
+    "src/insights/ReportFrame.tsx",
+    "src/insights/ReportParts.tsx",
+    "src/insights/snapshot.ts"
+  ],
+  "assets/insights-BlTZSZg3.js": [
+    "src/insights/experiments.ts",
+    "src/insights/insights.css"
   ]
 }

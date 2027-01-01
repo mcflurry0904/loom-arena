@@ -1,6 +1,7 @@
 """多台手机是否像在等同一只机械臂？把各自时间轴独立转一圈，比较同时触屏的时长。"""
 
 from collections import defaultdict
+from collections.abc import Callable
 from itertools import combinations, groupby, pairwise
 from math import dist
 
@@ -103,7 +104,9 @@ def cohort_corr(buckets: Array, size: float) -> float | None:
     return float(np.mean(corr)) if corr else None
 
 
-def matrix(sample: Sample, cfg: Analysis) -> Features:
+def matrix(
+    sample: Sample, cfg: Analysis, *, progress: Callable[[str], None] | None = None
+) -> Features:
     out = Features()
     sessions = {s.session_id: s for s in sample.sessions}
     active = [t for t in sorted(sample.strokes, key=lambda s: s.start_ts_ms) if t.duration_ms > 0]
@@ -134,9 +137,13 @@ def matrix(sample: Sample, cfg: Analysis) -> Features:
             return out
     m = out.result.metrics
     out.result.status = "ok"
+    if progress:
+        progress(f"正在检查多机互斥（{cfg.permutation_trials} 次置换检验）")
     m.update(mutex(intervals, cfg.permutation_trials, cfg.random_seed))
     expanded = {slot: [(a - 500, b + 1500) for a, b in spans] for slot, spans in intervals.items()}
     # 把阅读前后也算作活跃时间，每台手机先合并交叠的区间再做同样的平移。
+    if progress:
+        progress(f"正在复核多机活跃时段（{cfg.permutation_trials} 次置换检验）")
     window = mutex(expanded, cfg.permutation_trials, cfg.random_seed)
     m.update({f"window_{k}": v for k, v in window.items() if k != "permutation_trials"})
     switches = []

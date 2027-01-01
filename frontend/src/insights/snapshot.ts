@@ -81,6 +81,7 @@ export type Area = keyof typeof areas
 export const layers = Object.keys(areas) as Area[]
 export interface Behavior extends Source {
   verdict: 'PASS' | 'WARN' | 'HIGH_RISK' | 'insufficient_data'
+  baseline_source?: string
   candidate: { name: string; run_id: string }
   baseline: { name: string; run_id: string }
   total_score: number | null

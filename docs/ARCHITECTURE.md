@@ -27,11 +27,13 @@
 
 | 用户入口 | 源码 | 职责 |
 | --- | --- | --- |
-| `/` | `index.html`、`src/main.tsx`、`src/navigation.ts` | React 根组件、Ant Design v5 浅色主题、TanStack Query 缓存和哈希路由 |
-| 考试工作台 | `src/workbench/` | `Guided.tsx` 按目的引导，`Recording.tsx` 负责自然录制，`Pair.tsx` 只叠画后端已核对的同题轨迹。引导与自由选卷共用 `Workbench.tsx` 的执行组件与 `readiness.ts` 设备检查 |
-| 连接手机、真人录制与考试进度 | `src/session/` | 抽屉内显示二维码、切换手机模式，展示各槽位的进度和已保存动作 |
-| 考卷档案 | `src/archive/` | 查找历史记录、管理参考卷、选择比较对象 |
-| 报告与公式实验室 | `src/insights/` | 报告明细、测量图表、指标解释与公式实验。离线报告继续使用 Python 生成的 HTML |
+| `/` | `src/main.tsx`、`src/Hall.tsx`、`src/navigation.ts` | React 根组件、Ant Design v5 浅色主题、TanStack Query 缓存、四个一级页面和抽屉路由 |
+| 仿人评测 `#home` | `src/workbench/Guided.tsx`、`Recording.tsx`、`Workbench.tsx` | 默认页。我的答卷提供标准答案，机器是唯一考生。扫码、补录、机器作答和阅卷都在同一页。默认旁路记录，专项、时长、端口、策略和主动探针在高级设置里 |
+| 硬件校准 `#hardware` | `src/workbench/Hardware.tsx`、`readiness.ts` | 按驱动与槽位检查虚拟舞台或真机靶纸。默认标准校准，可切装机速检或专项。只核对规划与实测触控 |
+| 考卷档案 `#library` | `src/archive/` | 默认列出我的答卷、机器答卷、硬件校准单。`records.ts` 按角色、来源、模式和题组分类并限制配对。切换「开发记录」查看模拟、自检与人手实验 |
+| 公式实验室 `#lessons` | `src/insights/` | 14 节滑杆实验和本机 MathML 教材。在报告展开「看公式和例子」，再点「去公式实验室动手试」进入对应章节 |
+| 右上角「开发与自检」 | `src/Hall.tsx`、`src/workbench/Hardware.tsx`、`Pair.tsx` | 离线模拟试跑、考官自检、人手同卷实验、自选模拟卷、综合联考总单和开发记录。人手实验只叠画后端核对过的同题轨迹 |
+| 手机连接与任务进度 | `src/session/` | `PhoneDesk.tsx` 提供扫码和遥控，`Live.tsx` 让首页与任务抽屉共用进度组件 |
 | `/mobile`、`/puppet/` | `mobile/index.html`、`puppet/index.html`、`src/mobile/` | 手机控制通道、校时、引导画布与逐指针触控 |
 | `/cloth/`、`/cloth/swipe`、`/cloth/chat` | `cloth/`、`src/cloth/` | 场景、自然样本清单和独立桥接 SDK |
 
@@ -80,7 +82,7 @@
 | `exam_results` | 以 `run_id` 保存机器体能、人手同卷和考官自检的独立报告快照，`kind` 分别为 `physical`、`human_mirror`、`audit`。`exam_recent` 按类型、考卷和创建时间索引 |
 | `capture_traces` | 以 `stroke_id` 为主键保存本机核对得到的 `trace_id` 与 `run_id`，外键关联完整笔画和行为卷 |
 
-改备注不改编号或来源。重新录制后请重新分析，已出报告保留评分时的样本数。删除行为卷会级联清除关联会话、动作、事件、默认指针、核验记录和行为报告快照。独立导出的文件仍在。JSONL 的导出与回放只处理行为原始记录，保留 ID 和来源，冲突时整批回滚。体能和自检快照独立保存。
+改备注不改编号或来源。硬件、人手实验和自检改名只更新 `exam_results.title`，保留原始报告快照。重新录制后请重新分析，已出报告保留评分时的样本数。删除行为卷会级联清除关联会话、动作、事件、默认指针、核验记录和行为报告快照。独立导出的文件仍在。JSONL 的导出与回放只处理行为原始记录，保留 ID 和来源，冲突时整批回滚。体能和自检快照独立保存。
 
 迁移回归需核对原始卷号和记录内容，并在同一部署库执行 `PRAGMA integrity_check` 和 `PRAGMA foreign_key_check`。前者应仅返回 `ok`，后者应为空集。
 
@@ -96,22 +98,27 @@
 | `GET /phones`、`POST /phones/{slot}/switch` | 查询在线手机、校时与进度。切换目标为 `mobile/puppet/cloth/swipe/chat`，可附真人卷号 |
 | `GET /exams` | 列出注册考卷，支持 `kind`、`difficulty`、`scenario`、`max_seconds` |
 | `POST /physical` | 传 `exam`、`mode` 和 `slot_id`，返回 202 与任务编号。`GET /jobs` 查看 `running/grading/done/failed` |
-| `POST /self-audit` | 运行本机自检，返回混淆矩阵、逐项证据和留出来源 |
+| `POST /self-audit` | 兼容原同步调用，等待同一个后台自检任务完成，再返回混淆矩阵、逐项证据和留出来源 |
 | `GET /exam-results`、`GET /exam-results/{rid}.json` | 体能、人手同卷及考官自检摘要与完整快照 |
+| `PATCH /exam-results/{rid}` | 传 `name` 修改档案备注，不能改评分、来源或设为默认标准卷 |
 | `DELETE /exam-results/{rid}` | 本机删除指定快照。考试或自检进行中返回 409，记录不存在返回 404。不会删除独立导出文件或改写其他卷 |
 | `GET /exam-results/{rid}.html` | 打开报告，体能卷可传 `previous` 做前后对比或 `human` 生成同卷对照，支持 `download=true` |
 | `GET /joint_scorecard.html` | 最近机器体能、行为和自检的综合总单，支持 `download=true` |
 | `GET /activity?run_id=…` | 在线数、是否结束及每台设备的已保存动作数 |
 | `PATCH /runs/{rid}`、`DELETE /runs/{rid}` | 改 `name`、设置 `make_default` 或删除。在线录制和考试期间有删除保护 |
-| `POST /jobs`、`GET /jobs` | 启动考试并读取最近一次进度。模式为 `capture`、`gateway`、`sim_local`、`analyze`、`diff` 或 `demo` |
+| `POST /jobs`、`GET /jobs` | 提交任务返回 202 与任务编号，查询最近一次进度。模式为 `capture`、`gateway`、`sim_local`、`analyze`、`diff`、`demo` 或 `self-audit` |
 | `POST /jobs/{job_id}/stop` | 让旁路录制提前结束，随后自动评分 |
 | `GET /report`、`GET /report.json` | 指定 `candidate` 和 `baseline`。HTML 另支持 `previous` 对比及 `download=true` 下载 |
 | `GET /lessons` | 带原生 MathML 与 SVG 的 14 节公式课 |
 
 服务按单进程运行。任务状态和在线连接在进程内，刷新网页能继续查看，重启服务不会恢复进行中的任务。一次接收一个网页任务，重复请求返回 409。耗时的模拟和评分在工作线程执行，结束后可从库中再次打开结果。
 
-## 工作台状态和错误恢复
+## 评测状态和错误恢复
 
-`#guide` 保留任务、题组、卷号和当前步骤。打开抽屉时通过 `back` 保留工作台地址，只接受本地工作台视图。切换到自由选卷可再切回原步骤。发考、设默认和删除只由明确的用户操作触发。顶层和抽屉的错误边界提供重新显示和返回入口。旧报告没有屏幕尺寸、判定或样本详情时说明缺项。
+`Guided.tsx` 同时决定步骤条和正文。第一步按 `/activity` 的已保存动作与有效滑动数显示录制状态，`#record` 在原位展开二维码。手机结束录制后可进入第二步，未满 20 条时须明确选择只测已有项目。机器交卷进入 `grading` 即切到第三步，完成后地址保留 `baseline` 和 `candidate`。体检单列出习惯差异和客观风险，可用同一标准卷重算前后两份机器答卷。
+
+`Hall.tsx` 统一轮询任务，`Live.tsx` 按 `phase`、`detail` 和 `total_elapsed` 展示动画、当前工作和连续计时。总秒数从受理任务起按单调时钟计算，完成或失败后冻结。`elapsed` 仍供采集倒计时使用。进入阅卷后收起各槽计数。工作线程在实际计算时上报两轮分析、置换检验、模型交叉验证各折或自检的物理、行为、留出阶段。自检完成按 `run_id` 打开快照。
+
+抽屉用 `back` 保留底层页面，关闭进度抽屉不取消任务。报告跳到公式课时用 `returnTo` 保留报告地址。加载报告时先显示骨架屏，`ReportFrame.tsx` 只在嵌入视图中收拢重复的来源说明，原始 JSON 和 Python 导出的单文件 HTML 保留完整溯源。顶层和抽屉的错误边界提供重试和返回入口。发考、设默认和删除只由用户明确触发。
 
 空闲时任务和手机每 30 秒轮询，档案、标准卷与环境每 60 秒更新。连接页和录制页约 1.2 秒核对进度，设备检查每 5 秒刷新，发考后约半秒追踪任务。环境保留原 `gateway` 字段，实体驱动额外返回 `hardware_ready`，核对机架、空闲、抬笔、无在途动作及非只读。实际发考仍执行完整网关预检。旁路按发现的设备订阅，主动探针才要求配置的槽位齐全。

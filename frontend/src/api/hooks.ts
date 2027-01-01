@@ -49,7 +49,7 @@ export const useActivity = (id?: string, live = false) =>
     queryKey: ['activity', id],
     queryFn: ({ signal }) => client.activity(id!, signal),
     enabled: !!id,
-    refetchInterval: live ? 1200 : false,
+    refetchInterval: (q) => (live || q.state.data?.online ? 1200 : false),
   })
 export function useRefresh() {
   const cache = useQueryClient()
@@ -73,9 +73,15 @@ export function useStart() {
   const cache = useQueryClient()
   return useAction(
     (data: Start | PhysicalStart) => ('exam' in data ? client.physical(data) : client.start(data)),
-    (job) => {
+    async (job) => {
+      await cache.cancelQueries({ queryKey: ['job'] })
       cache.setQueryData(['job'], job)
-      go('progress', { id: job.id, from: readRoute(location.hash).section })
+      const route = readRoute(location.hash)
+      if ((job.mode === 'capture' || job.mode === 'gateway') && route.view === 'home') {
+        go('home', { baseline: job.baseline, job: job.id }, true)
+      } else {
+        go('progress', { id: job.id, from: route.section }, route.view !== route.section)
+      }
     },
   )
 }

@@ -1,520 +1,231 @@
-import { useState, type ReactNode } from 'react'
-import { Alert, Button, Checkbox, Segmented, Select, Steps } from 'antd'
-import {
-  ArrowLeftOutlined,
-  ArrowRightOutlined,
-  CheckCircleFilled,
-  LaptopOutlined,
-  SafetyCertificateOutlined,
-  RightOutlined,
-} from '@ant-design/icons'
-import { client } from '../api/client'
+import { lazy, Suspense, useEffect } from 'react'
+import { Alert, Button, Grid, Steps } from 'antd'
+import { ArrowLeftOutlined, ReloadOutlined } from '@ant-design/icons'
 import {
   busy,
-  useAction,
   useActivity,
-  useArchive,
   useExams,
   useJob,
   useLibrary,
-  useRefresh,
   useSettings,
   useStart,
 } from '../api/hooks'
-import type { Exam, Settings } from '../api/types'
-import { Recent } from '../archive/Recent'
-import { human, Loading, option, ref, title } from '../common'
-import { HelpTerm } from '../Guide'
+import type { Run, Job } from '../api/types'
+import { isHuman, isMachine } from '../archive/records'
+import { Loading, total } from '../common'
 import { go, useDeskRoute, useRoute } from '../navigation'
-import Diagram from './Diagram'
-import Workbench, { Physical, Behavior } from './Workbench'
+import { TaskStatus } from '../session/Live'
 import { Recording } from './Recording'
+import Workbench from './Workbench'
 import './guided.css'
 
-const tasks = {
-  record: [
-    '录一份真人标准卷',
-    '用手机自然刷卡、聊天，录完就能拿它测机器。',
-    '需要一台手机',
-    'feed_scroll_audit',
-  ],
-  test: [
-    '测一测 Loom',
-    '看机器点得准不准，或和真人操作差在哪里。',
-    '选题后检查设备',
-    'quick_check',
-  ],
-  pk: [
-    '人手与机器同题 PK',
-    '你先跟着手机提示做，机器再答同样的 20 题。',
-    '需要一台手机',
-    'puppet_human_mirror',
-  ],
-  try: ['先试一试', '看示例报告，或检查考官准不准。', '只用电脑', 'solenoid_fatigue'],
-}
-type Task = keyof typeof tasks
+const Checkup = lazy(() => import('../insights/Checkup'))
 
-function Launchpad() {
-  return (
-    <>
-      <div className="missions">
-        {(Object.keys(tasks) as Task[]).map((task) => {
-          const [label, why, need, diagram] = tasks[task]
-          return (
-            <button
-              type="button"
-              key={task}
-              data-task={task}
-              className={'mission ' + task}
-              onClick={() => go('guide', { task })}
-            >
-              <span className="mission-copy">
-                <strong>{label}</strong>
-                <span>{why}</span>
-                <small>
-                  {need} <ArrowRightOutlined />
-                </small>
-              </span>
-              <Diagram id={diagram} />
-            </button>
-          )
-        })}
-      </div>
-      <Recent />
-    </>
-  )
+export function previousMachine(runs: Run[], id: string) {
+  const paper = runs.find((r) => r.run_id === id)
+  if (!paper) return
+  return runs
+    .filter(
+      (r) =>
+        r.created_at_ms < paper.created_at_ms &&
+        r.stroke_count > 0 &&
+        !r.online &&
+        r.role === 'loom_candidate' &&
+        r.baseline_source === paper.baseline_source,
+    )
+    .sort((a, b) => b.created_at_ms - a.created_at_ms)[0]?.run_id
 }
 
-function Choice({
-  name,
-  text,
-  next,
-  art,
-  disabled,
+export function assessment(job?: Job) {
+  return (job?.mode === 'capture' || job?.mode === 'gateway') && !!job.baseline
+}
+
+function Result({
+  baseline,
+  candidate,
+  runs,
 }: {
-  name: string
-  text: string
-  art: ReactNode
-  next: () => void
-  disabled?: boolean
+  baseline: string
+  candidate: string
+  runs: Run[]
 }) {
-  return (
-    <button type="button" className="choice" disabled={disabled} onClick={next}>
-      {art}
-      <span>
-        <strong>{name}</strong>
-        <small>{text}</small>
-      </span>
-      <RightOutlined />
-    </button>
-  )
-}
-
-function Offline() {
-  const { view } = useRoute()
   const start = useStart()
-  const refresh = useRefresh()
-  const audit = useAction(client.audit, (r) => {
-    void refresh()
-    go('result', { rid: r.run_id })
-  })
-  const locked = busy(useJob().data) || start.isPending || audit.isPending
+  const job = useJob()
+  const last = previousMachine(runs, candidate)
   return (
     <div className="stack">
-      <Steps
-        size="small"
-        current={['result', 'report', 'diff'].includes(view) ? 2 : locked ? 1 : 0}
-        items={['选一个示例', '本机运行', '查看结果'].map((title) => ({ title }))}
+      <Checkup
+        id={candidate}
+        baseline={baseline}
+        onOpen={() => go('report', { candidate, baseline })}
+        onCompare={
+          last && !busy(job.data)
+            ? () => start.mutate({ mode: 'diff', candidate, baseline, previous: last })
+            : undefined
+        }
+        comparing={start.isPending}
       />
-      <div className="flow-body stack">
-        <h2>只用这台电脑，想先看什么？</h2>
-        <p>
-          无需联网或连接机架，报告仅供内部参考。
-          <HelpTerm term="source" />
-        </p>
-        {audit.isPending && (
-          <Alert
-            type="info"
-            showIcon
-            message="正在检查 8 类异常和 2 组正常对照，完成后自动打开结果。"
-          />
-        )}
-        <Choice
-          name="快速看一份体能报告"
-          text="用合成触点做装机速检，看看落点偏差来自哪一步。"
-          art={<Diagram id="quick_check" />}
-          disabled={locked}
-          next={() =>
-            start.mutate({ mode: 'offline_replay', exam: 'quick_check', slot_id: 'phone_01' })
-          }
-        />
-        <Choice
-          name="比较两种刷屏方式"
-          text="本机模拟两种换机节奏，用同一份合成参考卷比较分数。"
-          art={<LaptopOutlined />}
-          disabled={locked}
-          next={() => start.mutate({ mode: 'demo' })}
-        />
-        <Choice
-          name="检查考官准不准"
-          text="考官自检会检查 8 类已知异常和 2 组正常样本，逐项核对漏报与误报。"
-          art={<SafetyCertificateOutlined />}
-          disabled={locked}
-          next={() => audit.mutate(undefined)}
-        />
-      </div>
-    </div>
-  )
-}
-
-function SelectPaper({ exams, physical }: { exams: Exam[]; physical: boolean }) {
-  const { args } = useDeskRoute()
-  const choices = exams.filter(
-    (e) => e.kind === (physical ? 'physical' : 'behavioral') && e.id !== 'adversarial_blind_audit',
-  )
-  const [paper, choose] = useState(
-    args.get('exam') || (physical ? 'quick_check' : 'feed_scroll_audit'),
-  )
-  const exam = choices.find((e) => e.id === paper) ?? choices[0]
-  const library = useLibrary()
-  const [selected, select] = useState(args.get('baseline'))
-  const refs = library.data?.runs.filter((r) => human(r) && ref(r)) ?? []
-  const base = physical
-    ? undefined
-    : refs.find((r) => r.run_id === (selected || library.data?.default || refs[0]?.run_id))
-  const q = useActivity(base?.run_id, !!base?.online)
-  const n = q.data?.valid_swipes
-  const [accepted, accept] = useState('')
-  const key = [base?.run_id, n, exam?.id].join('/')
-  const enough = n !== undefined && n >= 20
-  const selectable =
-    physical ||
-    (base && !q.error && n !== undefined && !q.data?.online && (enough || accepted === key))
-  const record = (id?: string) => go('guide', { task: 'record', id, exam: exam.id })
-  if (!exam || !library.data) return <Loading error={library.error} />
-  return (
-    <>
-      <h2>
-        {physical ? '想检查哪部分硬件？' : '要对照哪类真人操作？'}{' '}
-        <HelpTerm term={physical ? 'physical' : 'behavior'} />
-      </h2>
-      <div className="field">
-        <span>题组</span>
-        <Select
-          aria-label="题组"
-          options={choices.map((e) => ({ value: e.id, label: e.title }))}
-          value={exam.id}
-          onChange={choose}
-        />
-      </div>
-      <div className="paper-note">
-        <Diagram id={exam.id} />
-        <div>
-          <p>{exam.purpose}</p>
-          <small>
-            {exam.steps.length ? exam.steps.length + ' 题' : exam.focus.length + ' 项'} · 约{' '}
-            {exam.seconds} 秒
-          </small>
-        </div>
-      </div>
-      {!physical && (
-        <>
-          <div className="row">
-            <strong>
-              真人标准卷 <HelpTerm term="baseline" />
-            </strong>
-            <Button onClick={() => record()}>新录一份</Button>
-          </div>
-          {refs.length ? (
-            <Select
-              showSearch
-              optionFilterProp="label"
-              aria-label="真人标准卷"
-              options={refs.map(option)}
-              placeholder="请选择参考卷"
-              value={base?.run_id}
-              onChange={select}
-            />
-          ) : (
-            <Alert type="info" message="还没有可用的真人动作。先录一份标准卷，完成后会回到这里。" />
-          )}
-          {base &&
-            (q.error ? (
-              <Loading error={q.error} retry={() => void q.refetch()} />
-            ) : n === undefined ? (
-              <small>正在核对已保存的动作…</small>
-            ) : (
-              <div className="stack sample-check">
-                <div className="tools">
-                  <span className={enough ? 'good' : 'warn'}>
-                    有效滑动 <b>{n}/20</b>，
-                    {enough ? '已达模型数量要求' : '综合模型还差 ' + (20 - n) + ' 条'}{' '}
-                    <HelpTerm term="ml" />
-                  </span>
-                  <Button size="small" onClick={() => record(base.run_id)}>
-                    继续补录
-                  </Button>
-                </div>
-                {q.data?.online ? (
-                  <p>请先在手机上结束并保存录制。</p>
-                ) : (
-                  !enough && (
-                    <Checkbox
-                      checked={accepted === key}
-                      onChange={(e) => accept(e.target.checked ? key : '')}
-                    >
-                      先测已有项目，这次不包含综合模型
-                    </Checkbox>
-                  )
-                )}
-              </div>
-            ))}
-        </>
-      )}
-      <div className="flow-nav">
-        <Button onClick={() => go('guide', { task: 'test' })}>换个考法</Button>
-        <Button
-          type="primary"
-          size="large"
-          disabled={!selectable}
-          icon={<ArrowRightOutlined />}
-          iconPosition="end"
-          onClick={() =>
-            go('guide', {
-              task: 'test',
-              kind: physical ? 'physical' : 'behavior',
-              exam: exam.id,
-              baseline: base?.run_id,
-              step: 'check',
-              partial: !physical && !enough ? key : undefined,
-            })
-          }
-        >
-          下一步，检查环境
+      <div className="flow-nav again">
+        <Button icon={<ArrowLeftOutlined />} onClick={() => go('home', { baseline })}>
+          回到我的答卷
+        </Button>
+        <Button icon={<ReloadOutlined />} onClick={() => go('home', { baseline, step: 'machine' })}>
+          用同一份标准卷再考
         </Button>
       </div>
-    </>
-  )
-}
-
-function Machine({ exams, cfg }: { exams: Exam[]; cfg: Settings }) {
-  const { args } = useDeskRoute()
-  const { view } = useRoute()
-  const kind = args.get('kind')
-  const physical = kind === 'physical'
-  const chosen = physical || kind === 'behavior'
-  const exam = exams.find(
-    (e) =>
-      e.id === args.get('exam') &&
-      e.kind === (physical ? 'physical' : 'behavioral') &&
-      e.id !== 'adversarial_blind_audit',
-  )
-  const checking = chosen && args.get('step') === 'check' && !!exam
-  const lib = useLibrary()
-  const base = lib.data?.runs.find((r) => human(r) && ref(r) && r.run_id === args.get('baseline'))
-  const q = useActivity(!physical && checking ? base?.run_id : undefined)
-  const n = q.data?.valid_swipes
-  const valid =
-    base &&
-    !q.error &&
-    !q.data?.online &&
-    n !== undefined &&
-    (n >= 20 || args.get('partial') === [base.run_id, n, exam?.id].join('/'))
-  return (
-    <div className="stack">
-      <Steps
-        size="small"
-        current={
-          checking
-            ? ['progress', 'result', 'report', 'diff'].includes(view)
-              ? 3
-              : 2
-            : chosen
-              ? 1
-              : 0
-        }
-        items={['选考法', '选题组', '检查环境', '开考与报告'].map((title) => ({ title }))}
-      />
-      <div className="flow-body stack">
-        {!chosen ? (
-          <>
-            <h2>你更关心哪种差距？</h2>
-            <Choice
-              art={<Diagram id="quick_check" />}
-              name="硬件准不准"
-              text="体能考对照机器规划与实际触点，不需要真人标准卷。只有实体模式会动机械臂。"
-              next={() => go('guide', { task: 'test', kind: 'physical' })}
-            />
-            <Choice
-              art={<Diagram id="feed_scroll_audit" />}
-              name="操作像不像人"
-              text="仿人考要选一份真人标准卷，比较刷屏、聊天和换机节奏。考场不会驱动实体机架。"
-              next={() => go('guide', { task: 'test', kind: 'behavior' })}
-            />
-          </>
-        ) : !checking ? (
-          <SelectPaper exams={exams} physical={physical} />
-        ) : (
-          <>
-            <div className="row">
-              <h2>{exam.title}</h2>
-              <Button
-                onClick={() =>
-                  go('guide', { task: 'test', kind, exam: exam.id, baseline: base?.run_id })
-                }
-              >
-                返回选卷
-              </Button>
-            </div>
-            {physical ? (
-              <Physical guided cfg={cfg} exam={exam} />
-            ) : !lib.data || q.isLoading ? (
-              <Loading error={lib.error} />
-            ) : !valid ? (
-              <Alert
-                type="warning"
-                message="标准卷缺失、录制未结束或样本数量已变动，请返回选卷核对。"
-              />
-            ) : (
-              <>
-                <p>
-                  对照「{title(base)}」 · 有效滑动 <b>{n}</b> 条{n < 20 ? '，本次不含综合模型' : ''}
-                </p>
-                <Behavior guided cfg={cfg} exam={exam} />
-              </>
-            )}
-          </>
-        )}
-      </div>
     </div>
   )
 }
 
-function Challenge({ exams, cfg }: { exams: Exam[]; cfg: Settings }) {
-  const { args } = useDeskRoute()
-  const [aiming, setAiming] = useState(false)
-  const humanId = args.get('human')
-  const archive = useArchive()
-  const exam = exams.find((e) => e.id === 'puppet_human_mirror')
-  if (!exam) return <Alert message="未找到镜像挑战卷，请检查配置。" />
-  const partner = archive.data?.find(
-    (e) => e.kind === 'human_mirror' && e.run_id === humanId && e.exam_id === exam.id,
-  )
-  return (
-    <div className="stack">
-      <Steps
-        size="small"
-        current={humanId ? 2 : aiming ? 1 : 0}
-        items={['连接靶纸', '人手答题', '机器答题', '逐题对照'].map((title) => ({ title }))}
-      />
-      <div className="flow-body stack">
-        <h2>
-          {humanId
-            ? '人手卷已保存，轮到机器了'
-            : aiming
-              ? '靶纸已就绪，可以开始答题'
-              : '先把手机切成靶纸'}{' '}
-          <HelpTerm term="human_mirror" />
-        </h2>
-        <p>
-          {humanId
-            ? '只用电脑可选离线体验。想验证设备，请选择对应的运行方式。'
-            : '切换后，跟着手机上的目标完成 20 题。你做完之前不会向机器发送动作。'}
-        </p>
-        {humanId && !partner ? (
-          archive.isFetching ? (
-            <Loading />
-          ) : (
-            <Alert
-              type="warning"
-              message="找不到这份人手卷，请重新挑战。"
-              action={<Button onClick={() => go('guide', { task: 'pk' })}>重新挑战</Button>}
-            />
-          )
-        ) : (
-          <>
-            {partner && (
-              <div className="good">
-                <CheckCircleFilled /> {partner.title} · <code>{partner.run_id.slice(-8)}</code>{' '}
-                已配对待考
-              </div>
-            )}
-            <Physical
-              key={humanId}
-              hand={!humanId}
-              exam={exam}
-              cfg={cfg}
-              guided
-              onReady={setAiming}
-            />
-          </>
-        )}
-      </div>
-    </div>
-  )
-}
-
-function GuidedExam({ pk }: { pk: boolean }) {
-  const settings = useSettings()
-  const exams = useExams()
-  if (!settings.data || !exams.data)
+function Setup({ base }: { base: Run }) {
+  const exams = useExams(),
+    cfg = useSettings()
+  if (!exams.data || !cfg.data)
     return (
       <Loading
-        error={settings.error || exams.error}
+        error={exams.error || cfg.error}
         retry={() => {
-          void settings.refetch()
           void exams.refetch()
+          void cfg.refetch()
         }}
       />
     )
-  const Form = pk ? Challenge : Machine
-  return <Form cfg={settings.data} exams={exams.data} />
+  return <Workbench base={base} exams={exams.data} cfg={cfg.data} />
 }
 
+// The underlying page owns the only steps. Report/phone drawers never change this state.
 export default function Guided() {
-  const { view, args, desk } = useDeskRoute()
-  const expert = ['expert', 'physical', 'exam'].includes(view)
-  const raw = args.get('task') || ''
-  const task = view === 'guide' && Object.hasOwn(tasks, raw) ? (raw as Task) : undefined
-  const resume = args.get('resume')
-  return (
-    <>
-      <div className="heading flow-heading">
-        <div className="tools">
-          {task && (
-            <Button
-              onClick={() => go('home')}
-              aria-label="返回任务选择"
-              icon={<ArrowLeftOutlined />}
-            />
-          )}
-          <h1>{expert ? '考试工作台' : task ? tasks[task][0] : '你这次想做什么？'}</h1>
-        </div>
-        <Segmented
-          value={expert ? '自由选卷' : '任务引导'}
-          options={['任务引导', '自由选卷']}
-          onChange={(v) => {
-            if (v === '自由选卷') go('expert', { resume: task ? desk : undefined })
-            else if (resume?.startsWith('guide?')) location.hash = resume
-            else go('home')
-          }}
+  const { args, view } = useDeskRoute()
+  const route = useRoute()
+  const { xs } = Grid.useBreakpoint()
+  const library = useLibrary()
+  const job = useJob()
+  const settings = useSettings()
+  const recording = view === 'record'
+  const requested = args.get('job')
+  const task =
+    assessment(job.data) && (requested === job.data?.id || busy(job.data)) ? job.data : undefined
+  const runs = library.data?.runs ?? []
+  const choices = runs.filter(isHuman)
+  const id = task?.baseline ?? args.get('baseline') ?? args.get('id')
+  const base = id
+    ? choices.find((r) => r.run_id === id)
+    : args.has('new') || recording
+      ? undefined
+      : (choices.find((r) => r.run_id === library.data?.default) ??
+        choices.find((r) => r.stroke_count) ??
+        choices[0])
+  const candidate = args.get('candidate')
+  const activity = useActivity(
+    !task && !candidate ? base?.run_id : undefined,
+    recording || !!base?.online,
+  )
+  const saved = activity.data
+  const count = saved?.valid_swipes ?? 0
+  const allowed =
+    !!base &&
+    !!saved &&
+    !saved.online &&
+    total(saved.slots) > 0 &&
+    !activity.error &&
+    (count >= 20 || args.get('partial') === String(count))
+  const complete = !!candidate && !!base && runs.some((r) => r.run_id === candidate && isMachine(r))
+  const active = task && task.phase !== 'failed'
+  const step = active
+    ? task.phase === 'grading' || task.phase === 'done'
+      ? 2
+      : 1
+    : complete || (candidate && library.isFetching)
+      ? 2
+      : args.get('step') === 'machine' && allowed
+        ? 1
+        : 0
+  useEffect(() => {
+    if (route.view !== 'home' || !task?.baseline) return
+    // Rejoin an active assessment even when the user enters through the bare home URL.
+    if (busy(task) && requested !== task.id)
+      go('home', { baseline: task.baseline, job: task.id }, true)
+    // Resolve the pair through the library, including the case where it was later deleted.
+    if (task.phase === 'done' && task.candidate)
+      go('home', { baseline: task.baseline, candidate: task.candidate }, true)
+  }, [route.view, requested, task])
+  const reset = <Button onClick={() => go('home', {}, true)}>重新选择答卷</Button>
+  function body() {
+    if (active && task)
+      return (
+        <>
+          <TaskStatus job={task} slotCount={settings.data?.slots.length ?? 0} />
+          {job.error && <Alert type="warning" message="进度更新中断，正在重新连接。" />}
+        </>
+      )
+    if (task?.phase === 'failed')
+      return (
+        <Alert
+          type="error"
+          showIcon
+          message={task.error}
+          action={
+            <Button onClick={() => go('home', { baseline: task.baseline }, true)}>返回答卷</Button>
+          }
         />
-      </div>
-      {expert ? (
-        <Workbench key={desk} />
-      ) : !task ? (
-        <Launchpad />
+      )
+    if (requested)
+      return !job.data || job.isFetching ? (
+        <Loading error={job.error} retry={() => void job.refetch()} />
       ) : (
-        <section className="workflow" key={task}>
-          {task === 'try' ? (
-            <Offline />
-          ) : task === 'record' ? (
-            <Recording />
-          ) : (
-            <GuidedExam pk={task === 'pk'} />
-          )}
-        </section>
-      )}
-    </>
+        <Alert message="本次任务已结束或服务已重启，请到考卷档案查看记录。" action={reset} />
+      )
+    if (
+      !library.data ||
+      (((id && !base) || (candidate && !complete)) && (library.isFetching || library.error))
+    )
+      return <Loading error={library.error} retry={() => void library.refetch()} />
+    if ((id && !base) || (candidate && !complete))
+      return <Alert message="这份答卷不可用，请检查是否已删除。" action={reset} />
+    if (complete && candidate && base)
+      return <Result baseline={base.run_id} candidate={candidate} runs={runs} />
+    if (base && !saved && !activity.error) return <Loading />
+    if (step === 1 && base) return <Setup base={base} />
+    return (
+      <>
+        {activity.error && (
+          <Alert
+            type="warning"
+            message="无法核对样本数量，请重新检查。"
+            action={<Button onClick={() => void activity.refetch()}>重试</Button>}
+          />
+        )}
+        <Recording
+          choices={choices}
+          base={base}
+          defaultId={library.data.default}
+          activity={activity.error ? undefined : saved}
+          recording={recording}
+        />
+      </>
+    )
+  }
+  return (
+    <section className="workflow" data-step={step + 1}>
+      <div className="heading">
+        <div>
+          <h1>仿人评测</h1>
+          <p>你和机器做同一份卷子。你的操作是标准答案，考官只给机器评分。</p>
+        </div>
+      </div>
+      <div className="flow-shell">
+        <div className="progress-header">
+          <Steps
+            current={step}
+            status={complete && !active ? 'finish' : 'process'}
+            size={xs ? 'small' : 'default'}
+            items={[{ title: '我的答卷' }, { title: '机器作答' }, { title: '考官阅卷与体检单' }]}
+          />
+        </div>
+        <div className="flow-body reveal" key={step}>
+          <Suspense fallback={<Loading />}>{body()}</Suspense>
+        </div>
+      </div>
+    </section>
   )
 }

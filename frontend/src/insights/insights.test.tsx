@@ -6,6 +6,8 @@ import Lessons, { Lab } from './Lessons'
 import { Formula, textbook } from './Formula'
 import { Trajectory } from './Charts'
 import Report from './Report'
+import Checkup from './Checkup'
+import ReportFrame from './ReportFrame'
 import { clampStep, experiments, format } from './experiments'
 import { auditBucket, BehaviorReview } from './Diagnostics'
 import { evidence, gateInfo } from './math'
@@ -110,17 +112,17 @@ describe('教材实验', () => {
     expect(format(null)).toBe('—')
     expect(format(0.000001)).toBe('1.00e-6')
   })
-  it('可切课、键盘微调与重置，公式继续取自本机教材', () => {
+  it('可切课、键盘微调与重置，公式继续取自本机教材', async () => {
     render(<Lessons />)
     expect(screen.getByTitle('考官公式课教材').getAttribute('src')).toBe('/api/v1/console/lessons')
     fireEvent.click(screen.getByRole('button', { name: /跨键打字/ }))
-    expect(screen.getByRole('status').textContent).toBe('2')
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('2'))
     fireEvent.keyDown(screen.getByRole('slider'), { key: 'ArrowRight', keyCode: 39 })
     expect(screen.getByRole('status').textContent).not.toBe('2')
     fireEvent.click(screen.getByText('重置'))
     expect(screen.getByRole('status').textContent).toBe('2')
     fireEvent.click(screen.getByText('下一课'))
-    expect(screen.getByRole('heading', { name: '固定节拍' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { name: '固定节拍' })).toBeTruthy()
   })
   it('小数步长不会因浮点误差漏掉曲线的最右端', () => {
     const exp = { ...experiments[1], max: 0.3, start: 0.1, step: 0.1 }
@@ -162,6 +164,111 @@ describe('教材实验', () => {
 })
 
 describe('本机诊断', () => {
+  it('体检单展示真人与机器的差异、客观风险及首条建议，未测的规则不会标为低风险', async () => {
+    const get = vi.fn().mockResolvedValue(
+      Response.json({
+        ...sample,
+        baseline_source: 'recorded_human',
+        hints: [
+          {
+            finding: '间隔值得检查　详细原始证据',
+            recommendation: '核对时间轴。',
+            target_repo: 'weaver',
+            parameter: 'scheduling.policy',
+            contribution: 10,
+          },
+        ],
+      }),
+    )
+    vi.stubGlobal('fetch', get)
+    const client = new QueryClient()
+    const onOpen = vi.fn()
+    const onCompare = vi.fn()
+    render(
+      <QueryClientProvider client={client}>
+        <Checkup id="machine" baseline="mine" onOpen={onOpen} onCompare={onCompare} />
+      </QueryClientProvider>,
+    )
+    expect(screen.getByRole('status', { name: '正在读取报告' })).toBeTruthy()
+    expect(await screen.findByText('对比你的习惯')).toBeTruthy()
+    expect(get.mock.calls[0][0]).toBe('/api/v1/console/report.json?candidate=machine&baseline=mine')
+    expect(screen.getByText(/滑动平滑度的分布较接近/)).toBeTruthy()
+    expect(screen.getByText('考官的客观风控检查')).toBeTruthy()
+    expect(screen.getAllByText('未测')).toHaveLength(2)
+    expect(screen.getAllByText('风险低')).toHaveLength(1)
+    expect(screen.getByText(/优先检查 weaver/)).toBeTruthy()
+    expect(screen.queryByText(/详细原始证据/)).toBeNull()
+    fireEvent.click(screen.getByText('查看完整报告'))
+    fireEvent.click(screen.getByText('与上一次机器答卷对比'))
+    expect(onOpen).toHaveBeenCalledOnce()
+    expect(onCompare).toHaveBeenCalledOnce()
+    client.clear()
+  })
+
+  it('合成参考卷不冒充真人，报告读取失败后可以重试', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(Response.json({ detail: '快照暂不可用' }, { status: 404 }))
+        .mockResolvedValueOnce(
+          Response.json({
+            ...sample,
+            baseline_source: 'synthetic_reference',
+            total_score: null,
+            verdict: 'insufficient_data',
+            drift: {},
+          }),
+        ),
+    )
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <Checkup id="machine" baseline="demo" onOpen={vi.fn()} />
+      </QueryClientProvider>,
+    )
+    expect(await screen.findByText('快照暂不可用')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: /重\s*试/ }))
+    expect(await screen.findByText('对比参考卷')).toBeTruthy()
+    expect(screen.queryByText('对比你的习惯')).toBeNull()
+    expect(screen.getByText(/暂时无法判断/)).toBeTruthy()
+    expect(screen.getByText(/暂无可对比/)).toBeTruthy()
+    client.clear()
+  })
+
+  it.each(['合成参考卷', '虚拟舞台'])(
+    '对比页归并来源并保留双方的原始溯源、缺项和条件差异，后次为 %s',
+    (after) => {
+      const doc = new DOMParser().parseFromString(
+        `<main>
+         <div class="origin"><strong>前次 · 评测溯源\u3000合成参考卷</strong></div>
+         <div class="coverage"><ul><li>缺少有效滑动</li></ul></div>
+         <div class="origin"><strong>本次 · 评测溯源\u3000${after}</strong></div>
+         <div class="coverage">本次 20 条</div>
+         <div class="notice">权重不一致</div>
+       </main>`,
+        'text/html',
+      )
+      const copy = vi.fn()
+      render(<ReportFrame url="/compare" title="比较" onText={copy} />)
+      const frame = screen.getByTitle('比较')
+      expect(screen.getByRole('status', { name: '正在读取报告' })).toBeTruthy()
+      Object.defineProperty(frame, 'contentDocument', { value: doc })
+      fireEvent.load(frame)
+      expect(screen.queryByRole('status', { name: '正在读取报告' })).toBeNull()
+      expect(copy.mock.calls[0][0]).toContain('本次 · 评测溯源')
+      expect(doc.querySelectorAll('main > .origin')).toHaveLength(0)
+      expect(doc.querySelectorAll('details .origin')).toHaveLength(2)
+      expect(doc.querySelectorAll('details .coverage')).toHaveLength(2)
+      expect(doc.querySelector('main > .notice')?.textContent).toBe('权重不一致')
+      const label = doc.querySelector('summary')?.textContent
+      expect(label).toContain('合成参考卷')
+      expect(label).toContain(after)
+      expect(label?.match(/合成参考卷/g)).toHaveLength(1)
+      expect(label).toContain('1 项样本缺口')
+    },
+  )
+
   it('旧报告缺失样本覆盖与来源、判定未知时保留实测分并提醒复核', async () => {
     const old = { ...sample, health: undefined, banner: undefined }
     expect(JSON.parse(summary(old)).缺项).toEqual(['历史快照未记录样本覆盖情况'])
@@ -257,12 +364,16 @@ describe('本机诊断', () => {
       </QueryClientProvider>,
     )
     fireEvent.click(await screen.findByText('只查异常与缺测'))
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getAllByText(/合成回放/)).toHaveLength(1)
     expect(get.mock.calls[0][0]).toBe('/api/v1/console/exam-results/trial.json')
     expect(screen.queryByText('完成动作数')).toBeNull()
     expect(screen.getByText('接触面积波动')).toBeTruthy()
     fireEvent.click(screen.getByText('最远落点误差'))
     expect(screen.getByText('max ‖L4 − L2‖')).toBeTruthy()
     fireEvent.click(screen.getByText('原始报告'))
+    expect(screen.queryByText(/合成回放/)).toBeNull()
+    expect(screen.getByRole('status', { name: '正在读取报告' })).toBeTruthy()
     expect(document.querySelector('iframe[title="原始报告"]')?.getAttribute('src')).toBe(
       '/test.html',
     )

@@ -1,5 +1,6 @@
 """向原始触点和会话注入故障。先运行生产量尺，最后附加样本名与真值。"""
 
+from collections.abc import Callable
 from math import cos, dist, pi, radians, sin
 
 import numpy as np
@@ -215,9 +216,19 @@ def _behavioral(cfg: ArenaConfig) -> list[AuditCase]:
     ]
 
 
-async def self_audit(cfg: ArenaConfig, store: SessionStore | None = None) -> AuditReport:
+async def self_audit(
+    cfg: ArenaConfig,
+    store: SessionStore | None = None,
+    progress: Callable[[str], None] | None = None,
+) -> AuditReport:
+    if progress:
+        progress("正在复测四类硬件故障与正常回放 (1/3)")
     physical = await _physical(cfg)
+    if progress:
+        progress("正在检查滑动、固定节拍与八机互斥 (2/3)")
     behavior = _behavioral(cfg)
+    if progress:
+        progress("正在用独立留出样本检查误报 (3/3)")
     control, source, notes = holdout(cfg, store)
     limits = cfg.analysis.verdict_thresholds
     notes.insert(

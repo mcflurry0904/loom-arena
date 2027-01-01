@@ -12,7 +12,7 @@ from pydantic import Field
 from .config import Config
 from .console import Desk, local_only
 from .exams.registry import get_exam
-from .models import now_ms, uid
+from .models import now_ms
 from .physical.clock_sync import CLOCK_ROUNDS, estimate_clock
 from .physical.report import write_report
 from .physical.runner import run_exam
@@ -196,16 +196,15 @@ class Phones:
                     raise ValueError("请先将目标手机切换到提线靶纸")
             else:
                 devices = {}
-            desk.job = {
-                "id": uid("job"),
-                "mode": "physical",
-                "phase": "running",
-                "exam": body.exam,
-                "execution": body.mode,
-                "events": [],
-            }
-            desk.task = asyncio.create_task(self.run(body, devices))
-            return desk.job.copy()
+            return desk.launch(
+                self.run(body, devices),
+                "physical",
+                "正在检查槽位并准备题目",
+                phase="running",
+                exam=body.exam,
+                execution=body.mode,
+                events=[],
+            )
 
     async def run(self, body: Start, devices: dict[str, Device]) -> None:
         desk = self.desk
@@ -216,11 +215,14 @@ class Phones:
             job["events"].append(msg)
             if msg["type"] == "step_prompt":
                 job["current"] = msg
+                job["detail"] = f"第 {msg['step']}/{msg['total']} 题 · {msg['label']}"
                 key = msg["intent"]["phone_id"]
                 if key in devices:
                     active.add(key)
                     devices[key].screen = tuple(msg["screen"])
                     devices[key].step = msg
+            elif msg["step"] == msg["total"]:
+                job.update(phase="grading", detail="正在汇总逐题测量结果")
 
         try:
             result = await run_exam(
@@ -231,15 +233,15 @@ class Phones:
                 phones={k: d.phone for k, d in devices.items()},
                 notify=notify,
             )
-            job.update(phase="grading")
+            job.update(phase="grading", detail="正在保存测量记录与报告")
             await asyncio.to_thread(desk.db.save_exam, result)
             await asyncio.to_thread(
                 write_report, result, desk.cfg.arena.artifacts_dir / result.run_id
             )
-            job.update(phase="done", run_id=result.run_id, verdict=result.overall_status)
+            desk.finish(run_id=result.run_id, verdict=result.overall_status)
         except Exception as exc:
             logging.getLogger(__name__).exception("体能考已中止")
-            job.update(phase="failed", error=str(exc) or "等待手机响应超时，请重新开始")
+            desk.finish(error=str(exc) or "等待手机响应超时，请重新开始")
         finally:
             for key in active:
                 device = devices[key]

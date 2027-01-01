@@ -227,6 +227,13 @@ class SessionStore:
                 )
             ]
 
+    def rename_exam(self, rid: str, name: str) -> None:
+        """Only the archive label is editable. Keep the original report and exports intact."""
+        with self.lock, self.db:
+            changed = self.db.execute("UPDATE exam_results SET title=? WHERE run_id=?", (name, rid))
+            if not changed.rowcount:
+                raise KeyError(rid)
+
     def delete_exam(self, rid: str) -> None:
         """Remove one archived snapshot, leaving exports and other snapshots intact."""
         with self.lock, self.db:

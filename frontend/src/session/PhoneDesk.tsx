@@ -1,21 +1,13 @@
 import { useState } from 'react'
-import { Button, Input, App, Select, Progress, Alert } from 'antd'
-import { CopyOutlined, ExportOutlined, PlusOutlined } from '@ant-design/icons'
-import {
-  useAction,
-  useActivity,
-  usePhones,
-  useLibrary,
-  useSettings,
-  useRefresh,
-} from '../api/hooks'
+import { Button, App, Select, Alert } from 'antd'
+import { CopyOutlined, ExportOutlined } from '@ant-design/icons'
+import { useAction, usePhones, useSettings, useLibrary, useRefresh } from '../api/hooks'
 import { client, params } from '../api/client'
 import { copyText, prefix } from '../api/http'
 import type { Phone, Remote } from '../api/types'
-import { date, human, Loading, option, total } from '../common'
-import { go, readRoute, useRoute } from '../navigation'
+import { date, human, Loading } from '../common'
+import { go } from '../navigation'
 import { HelpTerm } from '../Guide'
-import { Slots } from './Slots'
 
 const counts = [
   ['cards', '刷卡', 20],
@@ -23,43 +15,20 @@ const counts = [
   ['replies', '回复', 3],
   ['interruptions', '处理干扰', 1],
 ] as const
-export default function PhoneDesk({ recording }: { recording: boolean }) {
-  const { args, section } = useRoute()
+export default function PhoneDesk() {
   const { message } = App.useApp()
-  const cfg = useSettings(),
-    library = useLibrary(),
+  const library = useLibrary(),
     phones = usePhones(true),
     refresh = useRefresh()
-  const [name, setName] = useState('')
-  const id = args.get('id') || undefined
-  const progress = useActivity(id, true)
-  const activity = progress.data
-  const create = useAction(
-    () => client.create(name.trim() || '手机录制 ' + date()),
-    (r) => {
-      void refresh()
-      go('record', { id: r.run_id, from: section }, true)
-      setName('')
-    },
-  )
-  const save = useAction(
-    () => client.edit(id!, { make_default: true }),
-    () => {
-      void message.success('已设为默认真人标准卷')
-      void refresh()
-      if (args.get('back')) location.replace('#' + readRoute(location.hash).desk)
-      else go(section, {}, true)
-    },
-  )
   const remote = useAction(
     async ({ phone, mode }: { phone: Phone; mode: Remote }) => {
-      let rid = id || phone.run_id
+      let rid = phone.run_id
       if (mode === 'swipe' || mode === 'chat') {
         if (!rid || !library.data?.runs.some((r) => r.run_id === rid && human(r))) {
-          rid = (await client.create(name.trim() || '手机录制 ' + date())).run_id
+          rid = (await client.create('手机录制 ' + date())).run_id
           void refresh()
         }
-        go('record', { id: rid, from: section }, true)
+        go('record', { id: rid }, true)
       } else rid = ''
       await client.switchPhone(phone.slot_id, mode, rid || undefined)
     },
@@ -67,86 +36,12 @@ export default function PhoneDesk({ recording }: { recording: boolean }) {
       void message.success('已发送切换指令')
     },
   )
-  if (!cfg.data || !library.data) return <Loading error={cfg.error || library.error} />
-  const choices = library.data.runs.filter(human)
+  if (!library.data) return <Loading error={library.error} />
   return (
     <div className="phone-desk">
-      {recording && (
-        <div className="stack">
-          {choices.length > 0 && (
-            <label className="field">
-              选择标准卷
-              <Select
-                showSearch
-                optionFilterProp="label"
-                options={[{ value: '', label: '新建真人标准卷' }, ...choices.map(option)]}
-                value={id ?? ''}
-                onChange={(id) => go('record', { id, from: section }, true)}
-              />
-            </label>
-          )}
-          {!id && (
-            <div className="tools">
-              <Input
-                value={name}
-                maxLength={128}
-                aria-label="录制备注"
-                placeholder="录制备注，如午休刷卡"
-                onChange={(e) => setName(e.target.value)}
-              />
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                loading={create.isPending}
-                onClick={() => create.mutate(undefined)}
-              >
-                创建录制链接
-              </Button>
-            </div>
-          )}
-          {id && activity && (
-            <section id="live" className="monitor">
-              <div className="row">
-                <h3>
-                  {activity.online
-                    ? activity.online + ' 台正在录制'
-                    : activity.ended
-                      ? '手机已保存'
-                      : '等待手机录制'}
-                </h3>
-                <b>{total(activity.slots)} 次动作</b>
-              </div>
-              <Slots slots={activity.slots} />
-              <Progress percent={Math.min(100, activity.valid_swipes * 5)} showInfo={false} />
-              <small>
-                有效拖拽 {activity.valid_swipes}/20{' '}
-                {activity.valid_swipes < 20
-                  ? 'ML 还差 ' + (20 - activity.valid_swipes) + ' 条'
-                  : '已达到 ML 数量要求'}
-              </small>
-              {id !== library.data.default && (
-                <Button
-                  disabled={!activity.ended || !total(activity.slots)}
-                  onClick={() => save.mutate(undefined)}
-                  loading={save.isPending}
-                >
-                  保存并设为默认标准卷
-                </Button>
-              )}
-            </section>
-          )}
-          {progress.error && <Alert type="warning" message="未找到这份录制，请重新选卷。" />}
-          <small>
-            按平时习惯刷卡和聊天，随时点手机底部「结束并保存」。操作与按键会保存在本机，请使用虚构内容。
-          </small>
-        </div>
-      )}
-      <Join id={id} inDrawer />
+      <Join inDrawer />
       <h3>在线手机 · {phones.data?.length ?? 0}</h3>
-      <small>
-        活体靶纸用于跟着目标做题。切换页面不会启动机械臂。
-        <HelpTerm term="human_mirror" />
-      </small>
+      <small>真机靶纸接收校准目标。切换页面不会启动机械臂。</small>
       {phones.error ? (
         <Alert type="error" message="未能获取手机状态" />
       ) : !phones.data?.length ? (
@@ -176,6 +71,11 @@ export default function PhoneDesk({ recording }: { recording: boolean }) {
                   key={mode}
                   data-remote={mode}
                   size="small"
+                  loading={
+                    remote.isPending &&
+                    remote.variables.phone === p &&
+                    remote.variables.mode === mode
+                  }
                   disabled={p.mode === mode || remote.isPending}
                   onClick={() => remote.mutate({ phone: p, mode })}
                 >
@@ -183,35 +83,19 @@ export default function PhoneDesk({ recording }: { recording: boolean }) {
                     {
                       puppet: '活体靶纸',
                       mobile: '回入口',
-                      swipe: id || p.run_id ? '标准卷刷卡' : '新建并刷卡',
-                      chat: id || p.run_id ? '标准卷聊天' : '新建并聊天',
+                      swipe: p.run_id ? '标准卷刷卡' : '新建并刷卡',
+                      chat: p.run_id ? '标准卷聊天' : '新建并聊天',
                     }[mode]
                   }
                 </Button>
               ))}
             </div>
-            {p.mode === 'puppet' && (
-              <Button
-                type="primary"
-                onClick={() =>
-                  go('physical', {
-                    slot_id: p.slot_id,
-                    exam: 'puppet_human_mirror',
-                    mode: 'human_mirror',
-                  })
-                }
-              >
-                前往人手同卷挑战
-              </Button>
-            )}
           </div>
         ))
       )}
-      {!recording && (
-        <Button block onClick={() => go('record', { from: section }, true)}>
-          录真人标准卷
-        </Button>
-      )}
+      <Button block onClick={() => go('record')}>
+        录制我的答卷
+      </Button>
     </div>
   )
 }

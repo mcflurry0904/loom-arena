@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest'
 import type { Entry, Library, Run } from '../api/types'
 import { readRoute } from '../navigation'
-import { action, comparable, merge, pair, show, type Row } from './records'
+import { action, filterRows, isOfficial, merge, pair, show, type Row } from './records'
 
 function run(id: string, created: number, fields: Partial<Run> = {}): Run {
   return {
@@ -84,7 +84,50 @@ it('merges six record types by timestamp without sorting either API response in 
   expect(byId('m').detail).toContain('内部联调参考')
   expect(byId('p2').detail).toContain('实战级验收')
   expect(byId('o').detail).toContain('本机自检')
-  expect(rows.filter(comparable).map((r) => r.id)).toEqual(['m', 'b', 'b2', 'p', 'p2'])
+  expect(rows.filter(isOfficial).map((r) => r.id)).toEqual(['p', 'h2', 'p2', 'h'])
+})
+
+it('partitions real and development work by measured source, even with misleading names', () => {
+  const { library, exams } = archive()
+  const rows = merge(
+    {
+      ...library,
+      runs: [
+        ...library.runs,
+        run('real', 13, { ...candidate, name: '离线模拟', baseline_source: 'gateway_probe' }),
+        run('fake', 14, { ...candidate, name: '真人', baseline_source: 'synthetic_reference' }),
+      ],
+    },
+    [
+      ...exams,
+      entry('replay', 11, { mode: 'offline_replay', title: '虚拟舞台' }),
+      entry('mirrorMachine', 10, { exam_id: 'puppet_human_mirror' }),
+    ],
+  )
+  const ids = (items: Row[]) => items.map((r) => r.id)
+  expect(ids(filterRows(rows, 'all', ''))).toEqual(['real', 'p', 'h2', 'p2', 'h'])
+  expect(ids(filterRows(rows, 'human', ''))).toEqual(['h2', 'h'])
+  expect(ids(filterRows(rows, 'behavior', ''))).toEqual(['real'])
+  expect(ids(filterRows(rows, 'physical', ''))).toEqual(['p', 'p2'])
+  expect(ids(filterRows(rows, 'dev', ''))).toEqual([
+    'fake',
+    'replay',
+    'mirrorMachine',
+    'm',
+    'b',
+    'b2',
+    's',
+    'o',
+  ])
+  expect(ids(filterRows(rows, 'dev', 'SIM_PROBE '))).toEqual(['b', 'b2'])
+  expect(ids(filterRows(rows, 'all', 'SIM_PROBE '))).toEqual([])
+  expect(pair(rows[0], rows[1])).toBeUndefined()
+  expect(
+    pair(
+      rows[2],
+      rows.find((r) => r.id === 'p')!,
+    ),
+  ).toBeUndefined()
 })
 
 it('handles empty data and preserves equal-time ordering with missing scores and empty baselines', () => {
@@ -108,13 +151,14 @@ it('handles empty data and preserves equal-time ordering with missing scores and
   expect(rows[0].detail).toContain('0 次动作')
 })
 
-it('permits only separate candidate pairs and matching physical papers, independent of click order', () => {
+it('separates sample coverage from machine grading and matches papers in either order', () => {
   const { rows } = archive()
   const allowed: Record<string, string> = {
     'b/b2': 'behavior',
     'p/p2': 'diff',
     'm/p': 'mirror',
     'm/p2': 'mirror',
+    'h/h2': 'samples',
   }
   for (const a of rows) {
     for (const b of rows) {
@@ -124,7 +168,7 @@ it('permits only separate candidate pairs and matching physical papers, independ
   }
 })
 
-it('does not match titles, mismatched paper IDs, incomplete rows or two human challenges', () => {
+it('rejects incomplete and mismatched papers but permits same-kind experimental comparisons', () => {
   const { byId } = archive()
   const unknown: Row = { ...byId('p'), id: 'missing', entry: undefined }
   const mismatch = merge({ runs: [], default: null }, [
@@ -135,27 +179,32 @@ it('does not match titles, mismatched paper IDs, incomplete rows or two human ch
     expect(pair(unknown, r)).toBeUndefined()
     expect(pair(r, mismatch)).toBeUndefined()
   }
-  expect(pair(byId('m'), { ...byId('m'), id: 'm2' })).toBeUndefined()
+  expect(pair(byId('m'), { ...byId('m'), id: 'm2' })).toBe('diff')
+  expect(pair(byId('o'), { ...byId('o'), id: 'o2' })).toBe('audit')
 })
 
 it('directs unfinished runs to the correct next step and opens saved reports with their reference', () => {
   const { byId } = archive()
-  expect(action(byId('h'))).toBe('继续录制')
-  expect(action(byId('h2'))).toBe('查看进度')
-  expect(action(byId('s'))).toBe('模拟考试')
+  expect(action(byId('h'))).toBe('查看样本')
+  expect(action(byId('h2'))).toBe('查看样本')
+  expect(action(byId('s'))).toBe('查看样本')
   expect(action(byId('b2'))).toBe('分析')
   expect(action(byId('b'))).toBe('查看报告')
   show(byId('b'), 'library')
   const route = readRoute(location.hash)
   expect(route.view).toBe('report')
   expect(route.section).toBe('library')
-  expect(Object.fromEntries(route.args)).toEqual({ candidate: 'b', baseline: 'h', from: 'library' })
+  expect(Object.fromEntries(route.args)).toMatchObject({
+    candidate: 'b',
+    baseline: 'h',
+    from: 'library',
+  })
   show(byId('b2'), 'home')
   expect(readRoute(location.hash).view).toBe('analyze')
   show(byId('h'), 'library')
-  expect(readRoute(location.hash).view).toBe('record')
+  expect(readRoute(location.hash).args.get('compare')).toBe('samples')
   show(byId('p'), 'library')
   expect(readRoute(location.hash).args.get('rid')).toBe('p')
   show(byId('s'), 'home')
-  expect(readRoute(location.hash).args.get('baseline')).toBe('s')
+  expect(readRoute(location.hash).args.get('candidate')).toBe('s')
 })

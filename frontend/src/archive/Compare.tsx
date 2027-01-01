@@ -3,10 +3,12 @@ import { Button, Select, App, Alert } from 'antd'
 import { DownloadOutlined, SwapOutlined, CopyOutlined } from '@ant-design/icons'
 import { copyText, prefix } from '../api/http'
 import { params, resultPath } from '../api/client'
-import { useArchive, useExams, useLibrary, useStart } from '../api/hooks'
+import { busy, useArchive, useExams, useJob, useLibrary, useStart } from '../api/hooks'
 import { go, useRoute } from '../navigation'
 import { date, Health, Loading, ref, option } from '../common'
-import { merge, pair, type Row } from './records'
+import ReportFrame from '../insights/ReportFrame'
+import { isHuman, isOfficial, merge, pair, type Row } from './records'
+import { Summaries } from './Summaries'
 
 interface FileProps {
   url: string
@@ -18,7 +20,6 @@ export function FileView(props: FileProps) {
 }
 
 function FileContent({ url, title }: FileProps) {
-  const [error, setError] = useState('')
   const { message } = App.useApp()
   const [text, setText] = useState('')
   return (
@@ -44,29 +45,7 @@ function FileContent({ url, title }: FileProps) {
           下载离线报告
         </Button>
       </div>
-      {error ? (
-        <Alert type="error" showIcon message={error} />
-      ) : (
-        <iframe
-          src={url}
-          className="full-frame"
-          title={title}
-          onLoad={(e) => {
-            const doc = e.currentTarget.contentDocument
-            if (!doc || doc.URL === 'about:blank') return
-            if (!doc.querySelector('main')) {
-              let msg = '未找到可比记录，请核对考卷和起终点。'
-              try {
-                const detail = JSON.parse(doc.body.innerText).detail
-                if (typeof detail === 'string') msg = detail
-              } catch {
-                /* non-JSON error */
-              }
-              setError(msg)
-            } else setText(doc.body.innerText.slice(0, 2800))
-          }}
-        />
-      )}
+      <ReportFrame url={url} title={title} onText={setText} />
     </>
   )
 }
@@ -77,9 +56,7 @@ function MissingPair({ primary, mirror }: { primary: Row; mirror: boolean }) {
     return <Alert type="warning" message="还缺一份可比记录，请再完成一次同类考试。" />
   const needMachine = primary.kind === 'human_mirror'
   function prepare() {
-    if (needMachine && exam === 'puppet_human_mirror')
-      go('guide', { task: 'pk', human: primary.id })
-    else go('physical', { exam, mode: needMachine ? 'offline_replay' : 'human_mirror' })
+    go('mirror', { exam, human: needMachine ? primary.id : undefined })
   }
   return (
     <Alert
@@ -95,6 +72,7 @@ export default function Compare() {
   const library = useLibrary(),
     archive = useArchive(),
     exams = useExams(),
+    job = useJob(),
     start = useStart()
   const [swap, toggle] = useState(false)
   const [base, setBase] = useState(args.get('baseline') ?? undefined)
@@ -111,24 +89,37 @@ export default function Compare() {
   const requested = args.get('physical') || args.get('candidate')
   const primary = requested
     ? all.find((r) => r.id === requested)
-    : all.find((r) => r.kind === (mode === 'diff' || mode === 'mirror' ? 'physical' : 'behavior'))
+    : all.find(
+        (r) =>
+          isOfficial(r) &&
+          r.kind === (mode === 'diff' || mode === 'mirror' ? 'physical' : 'behavior'),
+      )
   if (!primary || (analyze && primary.kind !== 'behavior'))
     return <Alert message="档案中没有合适的待测卷，请先完成考试。" />
-  const options = all.filter((r) => pair(primary, r) && (!mode || mode === pair(primary, r)))
+  if (
+    (mode === 'samples' && (primary.kind === 'human' || primary.kind === 'reference')) ||
+    (mode === 'audit' && primary.kind === 'audit')
+  )
+    return <Summaries row={primary} previous={args.get('previous')} rows={all} />
+  const behavior = primary.kind === 'behavior'
+  const mirror = mode === 'mirror' || (!mode && primary.kind === 'human_mirror')
+  const comparison = behavior ? 'behavior' : mirror ? 'mirror' : 'diff'
+  if (
+    (!analyze && mode && mode !== comparison) ||
+    (!behavior && primary.kind !== 'physical' && primary.kind !== 'human_mirror')
+  )
+    return <Alert type="info" message="请选择同类记录。" />
+  const options = all.filter((r) => pair(primary, r) === comparison)
   const previous = other || args.get('previous')
   const alt = previous ? options.find((r) => r.id === previous) : options[0]
-  const mirror =
-    primary.kind === 'human_mirror' ||
-    mode === 'mirror' ||
-    (!!alt && pair(primary, alt) === 'mirror')
   const [a, b] =
     (mirror ? primary.kind === 'human_mirror' : swap) && !analyze ? [primary, alt] : [alt, primary]
-  const refs = library.data.runs.filter(ref)
+  const official = isOfficial(primary)
+  const refs = library.data.runs.filter((r) => ref(r) && (!official || isHuman(r)))
   const baseline =
     refs.find((r) => r.run_id === (base || b?.run?.report?.baseline || library.data?.default)) ||
     refs[0]
-  const behavior = primary.kind === 'behavior'
-  const disabled = !b || (!analyze && !a) || (behavior && !baseline)
+  const disabled = !b || (!analyze && !a) || (behavior && (!baseline || busy(job.data)))
   const run = () => {
     if (disabled) return
     if (behavior && baseline) {
@@ -173,8 +164,10 @@ export default function Compare() {
           : mirror
             ? '人手与机器逐题对照'
             : behavior
-              ? '行为前后对比'
-              : '体能前后对比'}
+              ? '机器答卷前后对比'
+              : primary.kind === 'human_mirror'
+                ? '人手实验前后对比'
+                : '硬件校准前后对比'}
       </h2>
       <div className="tools">
         {!analyze && row(a, mirror ? '人手' : '改动前')}
@@ -197,7 +190,12 @@ export default function Compare() {
             <Select
               showSearch
               optionFilterProp="label"
-              options={refs.map(option)}
+              options={refs.map((r) => {
+                const o = option(r)
+                return official
+                  ? o
+                  : { ...o, label: (isHuman(r) ? '真人 · ' : '合成 · ') + o.label }
+              })}
               value={baseline?.run_id}
               onChange={setBase}
             />

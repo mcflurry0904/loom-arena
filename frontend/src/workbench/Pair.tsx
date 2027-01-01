@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button, Select, Steps } from 'antd'
+import { Tag, Button, Select } from 'antd'
 import { params, resultPath } from '../api/client'
 import { request } from '../api/http'
 import { FileView } from '../archive/Compare'
@@ -82,20 +82,12 @@ export default function Pair({ machine, human }: { machine: string; human: strin
     robotColor = '#2563eb'
   return (
     <div className="stack">
-      <Steps
-        size="small"
-        current={3}
-        items={['连接靶纸', '人手答题', '机器答题', '逐题对照'].map((title) => ({ title }))}
-      />
-      <Alert
-        showIcon
-        type="info"
-        message={
-          <>
-            {labels[robot.mode]} · {robot.banner} <HelpTerm term="source" />
-          </>
-        }
-      />
+      <div>
+        <Tag>
+          {labels[robot.mode]} · {robot.banner}
+        </Tag>{' '}
+        <HelpTerm term="source" />
+      </div>
       <div className="tools">
         <Button type="primary" onClick={() => setShow(!show)}>
           {show ? '逐题回看' : '查看完整对照与下载'}

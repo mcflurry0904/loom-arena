@@ -79,6 +79,53 @@ iframe.ins-formula {
 .ins-paper {
   height: 70vh;
 }
+.ins-frame {
+  position: relative;
+}
+.ins-frame > [role='status'] {
+  position: absolute;
+  inset: 0;
+}
+.ins-source {
+  font-size: 13px;
+  color: #475569;
+  margin-top: 6px;
+}
+.ins-checkup > .ins-line code {
+  font-size: 30px;
+  font-weight: 600;
+}
+.ins-views {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 14px;
+  margin: 16px 0;
+}
+.ins-views > div {
+  border: 1px solid #e5e7eb;
+  padding: 14px 18px;
+  border-radius: 10px;
+}
+.ins-views h3 {
+  margin-bottom: 10px;
+}
+.ins-views h3 > span {
+  color: #2563eb;
+  margin-right: 4px;
+}
+.ins-views .ins-actions strong {
+  margin-right: 12px;
+}
+.ins-views .ins-line {
+  margin-top: 4px;
+  gap: 4px;
+}
+.ins-views .ins-line span {
+  flex: 1;
+}
+.ins-checkup > .ins-actions {
+  margin-top: 18px;
+}
 .ins-panel {
   margin: 18px 0;
   padding: 18px;

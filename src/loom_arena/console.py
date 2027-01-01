@@ -4,6 +4,7 @@ import asyncio
 import io
 import logging
 import socket
+from collections.abc import Callable, Coroutine
 from contextlib import suppress
 from importlib import import_module
 from ipaddress import IPv4Address
@@ -17,9 +18,11 @@ import segno
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import HTMLResponse, Response
 from pydantic import Field, StringConstraints
+from websockets.exceptions import WebSocketException
 
 from .config import ArenaConfig, Config, load_strategy
 from .engine.health import valid_swipes
+from .exams.models import AuditReport
 from .exams.registry import apply_scenario
 from .ingest.capture import record
 from .models import ArenaReport, Id, Run, uid
@@ -30,13 +33,94 @@ Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max
 LOCAL = {"127.0.0.1", "::1", "localhost"}
 
 
+def _leaf_exceptions(exc: BaseException) -> list[BaseException]:
+    if isinstance(exc, BaseExceptionGroup):
+        leaves: list[BaseException] = []
+        for sub in exc.exceptions:
+            leaves.extend(_leaf_exceptions(sub))
+        return leaves
+    return [exc]
+
+
+def _exception_summary(exc: BaseException) -> str:
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        try:
+            body = exc.response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            err = body.get("error")
+            if isinstance(err, dict):
+                err_code = str(err.get("code") or "").strip()
+                err_msg = str(err.get("message") or "").strip()
+                detail = ": ".join(part for part in (err_code, err_msg) if part)
+                if detail:
+                    return f"HTTPStatusError {code} ({detail[:160]})"
+            elif body.get("detail"):
+                return f"HTTPStatusError {code} ({str(body['detail'])[:160]})"
+        return f"HTTPStatusError {code}"
+    name = type(exc).__name__
+    detail = str(exc).strip()
+    return f"{name}: {detail[:160]}" if detail else name
+
+
+def _format_job_error(mode: str, phase: str, exc: Exception) -> str:
+    root = _leaf_exceptions(exc)[0]
+    summary = _exception_summary(root)
+    if mode == "self-audit":
+        return "自检未完成，请检查本机存储与报告目录。"
+    if phase == "grading":
+        return f"阅卷出错。录制仍在考卷库，请检查记录后重新分析（{summary}）。"
+    if mode == "capture":
+        return f"旁路录制未完成，请检查舞台、槽位配置和网络，已录动作会保留（{summary}）。"
+    if mode != "gateway":
+        return f"模拟未完成，请检查策略文件和数据库是否可用（{summary}）。"
+    if phase == "preparing":
+        if isinstance(root, ValueError) and "Expected an idle virtual rack" in str(root):
+            return (
+                "启动前校验失败：网关当前不是空闲的虚拟机柜，"
+                f"请确认机柜为 virtual 且处于 idle 状态（{summary}）。"
+            )
+        if isinstance(root, ValueError) and "Missing slots" in str(root):
+            return (
+                "启动前校验失败：虚拟舞台缺少配置槽位，"
+                f"请确认舞台已挂载全部槽位（{summary}）。"
+            )
+        if isinstance(root, (httpx.ConnectError, httpx.ConnectTimeout)):
+            return (
+                "启动前连接网关或舞台失败，"
+                f"请确认本地服务在线且未被代理拦截（{summary}）。"
+            )
+        if isinstance(root, (WebSocketException, ConnectionError, OSError)):
+            return (
+                "启动前订阅虚拟舞台触控流失败，"
+                f"请确认虚拟舞台服务在线（{summary}）。"
+            )
+        return (
+            "启动前虚拟机柜环境校验失败，"
+            f"请确认网关连接空闲的虚拟机柜且舞台槽位齐全（{summary}）。"
+        )
+    if isinstance(root, httpx.TimeoutException):
+        return f"探针执行中途请求网关超时，可能是单次空移或滑动耗时过长（{summary}）。"
+    if isinstance(root, TimeoutError):
+        return f"探针执行中途等待虚拟舞台触控回执超时，动作可能未落到屏幕或舞台触控流阻塞（{summary}）。"
+    if isinstance(root, httpx.HTTPStatusError):
+        return f"探针执行中途网关返回错误响应，已中止继续下发动作（{summary}）。"
+    if isinstance(root, httpx.HTTPError):
+        return f"探针执行中途与网关通信中断，已中止继续下发动作（{summary}）。"
+    if isinstance(root, (WebSocketException, ConnectionError, OSError)):
+        return f"探针执行中途虚拟舞台触控监听中断，已中止任务（{summary}）。"
+    return f"探针执行中途异常中止（{summary}）。"
+
+
 class Edit(Config):
     name: Name | None = None
     make_default: bool = False
 
 
 class Exam(Config):
-    mode: Literal["capture", "gateway", "sim_local", "analyze", "diff", "demo"]
+    mode: Literal["capture", "gateway", "sim_local", "analyze", "diff", "demo", "self-audit"]
     baseline: Id | None = None
     candidate: Id | None = None
     previous: Id | None = None
@@ -128,11 +212,50 @@ class Desk:
         self.task: asyncio.Task[None] | None = None
         self.stop = asyncio.Event()
         self.job: dict[str, Any] = {}
+        self.started = 0.0
         self.guard = asyncio.Lock()
 
     @property
     def busy(self) -> bool:
         return self.task is not None and not self.task.done()
+
+    def launch(
+        self, work: Coroutine[Any, Any, None], mode: str, detail: str, **fields: Any
+    ) -> dict[str, Any]:
+        """在 guard 内受理任务。总计时涵盖准备和阅卷，独立于每次采集的计时。"""
+        self.started = monotonic()
+        self.job = dict(id=uid("job"), mode=mode, detail=detail, **fields)
+        self.task = asyncio.create_task(work)
+        return self.snapshot()
+
+    def snapshot(self) -> dict[str, Any]:
+        job = self.job.copy()
+        if job:
+            now = monotonic()
+            job.setdefault("total_elapsed", round(now - self.started, 2))
+            if "start" in job:
+                job["elapsed"] = round(now - job.pop("start"), 2)
+        return job
+
+    def finish(self, **result: Any) -> None:
+        self.job.update(self.snapshot())
+        self.job.pop("start", None)
+        failed = "error" in result
+        self.job.update(
+            phase="failed" if failed else "done",
+            detail="任务未完成" if failed else "报告已生成",
+            **result,
+        )
+
+    def reporter(self, prefix: str = "") -> Callable[[str], None]:
+        # 评分在线程内运行。只向发起这次计算的任务传递进度，在主事件循环写入。
+        loop = asyncio.get_running_loop()
+        job = self.job
+
+        def notify(detail: str) -> None:
+            loop.call_soon_threadsafe(job.update, {"detail": prefix + detail})
+
+        return notify
 
     async def close(self) -> None:
         self.stop.set()
@@ -144,7 +267,7 @@ class Desk:
                 await self.task
 
     def validate(self, exam: Exam) -> None:
-        if exam.mode == "demo":
+        if exam.mode in ("demo", "self-audit"):
             return
         if not exam.baseline:
             raise ValueError("请先选一份标准卷。")
@@ -163,28 +286,39 @@ class Desk:
                 raise HTTPException(409, "已有考试在进行，请等它结束。")
             await asyncio.to_thread(self.validate, exam)
             self.stop = asyncio.Event()
-            self.job = {
-                "id": uid("job"),
-                "mode": exam.mode,
-                "phase": "preparing",
-                "baseline": exam.baseline,
-                "candidate": exam.candidate,
-                "previous": exam.previous if exam.mode == "diff" else None,
-                "duration": exam.duration if exam.mode == "capture" else None,
-                "target": exam.actions if exam.mode in ("sim_local", "gateway") else None,
-            }
-            self.task = asyncio.create_task(self.execute(exam))
-            return self.job.copy()
+            return self.launch(
+                self.execute(exam),
+                exam.mode,
+                {
+                    "demo": "正在准备离线模拟",
+                    "self-audit": "正在准备自检样本",
+                    "capture": "正在连接舞台并订阅触控",
+                    "gateway": "正在检查虚拟机柜",
+                    "sim_local": "正在准备模拟答卷",
+                }.get(exam.mode, "正在读取答卷"),
+                phase="preparing",
+                baseline=exam.baseline,
+                candidate=exam.candidate if exam.mode in ("analyze", "diff") else None,
+                previous=exam.previous if exam.mode == "diff" else None,
+                duration=exam.duration if exam.mode == "capture" else None,
+                target=exam.actions if exam.mode in ("sim_local", "gateway") else None,
+            )
 
     async def execute(self, exam: Exam) -> None:
         job = self.job
         try:
+            if exam.mode == "self-audit":
+                job.update(phase="grading", detail="正在加载考官自检程序")
+                report = await asyncio.to_thread(self.audit, self.reporter())
+                self.finish(run_id=report.run_id, verdict=report.verdict)
+                return
             # 首次导入科学计算库可能耗时数秒，期间手机仍应能上传动作。
             if exam.mode in {"demo", "sim_local", "gateway", "capture"}:
                 await asyncio.to_thread(import_module, ".red_probe.runner", __package__)
             if exam.mode == "demo":
                 from .engine.baseline import synthetic_reference
 
+                job["detail"] = "正在生成合成参考卷"
                 ref = await asyncio.to_thread(
                     synthetic_reference, self.db, self.cfg.analysis.random_seed
                 )
@@ -208,9 +342,14 @@ class Desk:
                     run,
                     exam.duration,
                     None,
-                    lambda: job.update(phase="running", start=monotonic()),
+                    lambda: job.update(
+                        phase="running", start=monotonic(), detail="正在旁路记录舞台触控"
+                    ),
                     self.stop,
                     weaver_port=exam.weaver_port,
+                    verifying=lambda: job.update(
+                        phase="grading", detail="正在与本机 Weaver 逐笔核对触控"
+                    ),
                 )
             elif exam.mode in ("sim_local", "gateway"):
                 await self.probe(
@@ -219,23 +358,27 @@ class Desk:
                     exam.name
                     or ("顺序轮换" if exam.strategy == "naive_round_robin" else "分段轮换"),
                 )
-            job["phase"] = "grading"
-            for rid in (job["previous"], job["candidate"]):
-                if rid:
-                    await asyncio.to_thread(self.grade, job["baseline"], rid, exam.exam_id)
-            job["phase"] = "done"
-        except Exception:
+            job.update(phase="grading", detail="正在核对已保存的样本")
+            # 阅卷时笔数已固定。快照只查一次，后续进度查询不必等待 SQLite 锁。
+            job.update(await asyncio.to_thread(self.db.activity, job["candidate"], set()))
+            papers = [(job["candidate"], "正在分析机器答卷")]
+            if job["previous"]:
+                before, after = (
+                    ("顺序轮换", "分段轮换") if exam.mode == "demo" else ("上一次答卷", "本次答卷")
+                )
+                papers = [
+                    (job["previous"], f"正在分析{before} (1/2)"),
+                    (job["candidate"], f"正在分析{after} (2/2)"),
+                ]
+            for rid, label in papers:
+                job["detail"] = label
+                await asyncio.to_thread(
+                    self.grade, job["baseline"], rid, exam.exam_id, self.reporter(label + " · ")
+                )
+            self.finish()
+        except Exception as exc:
             logging.getLogger(__name__).exception("考场任务未完成")
-            job["error"] = (
-                "阅卷出错。录制仍在考卷库，请检查记录后重新分析。"
-                if job["phase"] == "grading"
-                else "没有收到预期的触控。请检查舞台、槽位配置和网络，已录动作会保留。"
-                if exam.mode == "capture"
-                else "请确认网关连接空闲的虚拟机柜，舞台包含配置的全部槽位，且没有其他程序在操作。"
-                if exam.mode == "gateway"
-                else "模拟未完成，请检查策略文件和数据库是否可用。"
-            )
-            job["phase"] = "failed"
+            self.finish(error=_format_job_error(exam.mode, job["phase"], exc))
 
     async def probe(self, exam: Exam, strategy: str, name: str) -> None:
         from .red_probe.runner import run_probe
@@ -247,13 +390,41 @@ class Desk:
         if exam.mode == "demo":
             cfg.probe.slots = [f"phone_{i:02}" for i in range(1, 9)]
         rid = uid("run")
-        self.job.update(candidate=rid, phase="running", start=monotonic())
+        detail = "正在执行虚拟机柜探针" if exam.mode == "gateway" else "正在生成模拟答卷"
+        if exam.mode == "demo":
+            detail = "正在模拟顺序轮换 (1/2)" if not self.job["previous"] else "正在模拟分段轮换 (2/2)"
+        if exam.mode == "gateway":
+            self.job.update(candidate=rid, detail="正在检查虚拟机柜与舞台槽位")
+            await run_probe(
+                self.db,
+                cfg,
+                load_strategy(strategy, self.path),
+                run_id=rid,
+                name=name,
+                ready=lambda: self.job.update(phase="running", start=monotonic(), detail=detail),
+            )
+            return
+        self.job.update(candidate=rid, phase="running", start=monotonic(), detail=detail)
         await run_probe(self.db, cfg, load_strategy(strategy, self.path), run_id=rid, name=name)
 
-    def grade(self, baseline: str, candidate: str, exam_id: str = "") -> None:
+    def grade(
+        self, baseline: str, candidate: str, exam_id: str, notify: Callable[[str], None]
+    ) -> None:
         from .engine.analyzer import analyze
 
-        self.db.remember(analyze(self.db, baseline, candidate, self.cfg.analysis, exam_id))
+        report = analyze(self.db, baseline, candidate, self.cfg.analysis, exam_id, progress=notify)
+        notify("正在保存体检单")
+        self.db.remember(report)
+
+    def audit(self, notify: Callable[[str], None]) -> AuditReport:
+        from .exams.audit_report import write_audit
+        from .exams.self_audit import self_audit
+
+        report = asyncio.run(self_audit(self.cfg, self.db, notify))
+        notify("正在保存自检报告")
+        self.db.save_exam(report)
+        write_audit(report, self.cfg.arena.artifacts_dir / report.run_id)
+        return report
 
 
 def install(
@@ -334,16 +505,19 @@ def install(
 
     @api.get("/jobs")
     async def progress() -> dict[str, Any]:
-        job = desk.job.copy()
-        if job.get("candidate"):
+        job = desk.snapshot()
+        if job.get("candidate") and "slots" not in job:
             job.update(await asyncio.to_thread(db.activity, job["candidate"], set()))
-        if "start" in job:
-            job["elapsed"] = round(monotonic() - job.pop("start"), 2)
         return job
 
     @api.post("/jobs/{job_id}/stop")
     async def stop(job_id: str) -> None:
-        if desk.job.get("id") != job_id or not desk.busy or desk.job["mode"] != "capture":
+        if (
+            desk.job.get("id") != job_id
+            or not desk.busy
+            or desk.job["mode"] != "capture"
+            or desk.job["phase"] == "grading"
+        ):
             raise HTTPException(409, "这次录制已经结束。")
         desk.stop.set()
 

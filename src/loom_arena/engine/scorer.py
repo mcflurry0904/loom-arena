@@ -1,5 +1,6 @@
 """把每个扣分原因折算成总分贡献。模型只用参考卷学习。"""
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -49,7 +50,13 @@ def _spread_ratios(x: Array, y: Array) -> dict[str, float]:
     return {name: float(b / a) for name, a, b in zip(names, ref, test) if a > EPS}
 
 
-def ensemble(base: list[list[float]], candidate: list[list[float]], seed: int) -> LayerResult:
+def ensemble(
+    base: list[list[float]],
+    candidate: list[list[float]],
+    seed: int,
+    *,
+    progress: Callable[[str], None] | None = None,
+) -> LayerResult:
     if len(base) < MIN_BASE_SWIPES or len(candidate) < MIN_TEST_SWIPES:
         return LayerResult()
     try:
@@ -68,8 +75,12 @@ def ensemble(base: list[list[float]], candidate: list[list[float]], seed: int) -
         weights = {"isolation_forest": 0.35, "lof": 0.35, "mahalanobis": 0.30}
         folds = KFold(n_splits=5, shuffle=True, random_state=seed)
         oof = np.empty((len(x), len(weights)))
-        for train, valid in folds.split(x):
+        for fold, (train, valid) in enumerate(folds.split(x), 1):
+            if progress:
+                progress(f"正在交叉验证滑动模型（第 {fold}/{folds.n_splits} 折）")
             oof[valid] = _novelty(x[train], x[valid], seed)
+        if progress:
+            progress("正在用完整参考卷检查机器滑动")
         scores = _novelty(x, y, seed)
         metrics: dict[str, Any] = {"oof_folds": folds.n_splits}
         risks = {}

@@ -1,8 +1,10 @@
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Prompt, Feedback } from '../api/types'
-import { metrics } from './Live'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act } from '@testing-library/react'
+import { metrics, TaskStatus } from './Live'
 import { Slots } from './Slots'
 
 afterEach(cleanup)
@@ -55,3 +57,36 @@ it('keeps the selected phone in focus while new samples arrive and clears it on 
   expect(slot.getAttribute('aria-pressed')).toBe('false')
   expect(screen.queryByText(/75\.0%/)).toBeNull()
 })
+it.each(['demo', 'self-audit', 'analyze', 'diff', 'gateway', 'capture', 'physical'] as const)(
+  'keeps %s grading animated, with a timer and no frozen devices',
+  (mode) => {
+    vi.useFakeTimers()
+    try {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <TaskStatus
+            job={{
+              id: 'task',
+              mode,
+              phase: 'grading',
+              detail: '正在检验 (2/2)',
+              total_elapsed: 2,
+              slots: { A: 80 },
+            }}
+            slotCount={1}
+          />
+        </QueryClientProvider>,
+      )
+      expect(screen.getByText('正在检验 (2/2)')).toBeTruthy()
+      expect(screen.getByText('已用 2.0 秒')).toBeTruthy()
+      act(() => {
+        vi.advanceTimersByTime(1200)
+      })
+      expect(screen.getByText('已用 3.2 秒')).toBeTruthy()
+      expect(document.querySelector('.busy-track')).toBeTruthy()
+      expect(document.querySelector('.slot-grid')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  },
+)

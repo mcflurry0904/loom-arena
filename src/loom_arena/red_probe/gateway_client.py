@@ -35,10 +35,22 @@ class GatewayClient:
         g = cfg.gateway
         self.base = f"{g.base_url.rstrip('/')}/api/v1/racks/{g.rack_id}"
 
+    async def _get_status(self) -> dict[str, Any]:
+        url = self.base + "/status"
+        try:
+            response = await self.client.get(url, headers={"Connection": "close"})
+        except (httpx.RemoteProtocolError, httpx.ReadError):
+            response = await self.client.get(url, headers={"Connection": "close"})
+        data: dict[str, Any] = response.raise_for_status().json()
+        return data
+
     async def slots(self) -> dict[str, Slot]:
-        status = (await self.client.get(self.base + "/status")).raise_for_status().json()
+        status = await self._get_status()
         if status.get("driver") != "virtual" or status.get("state") != "idle":
-            raise ValueError("Expected an idle virtual rack connected to VirtualStageBridge")
+            raise ValueError(
+                "Expected an idle virtual rack connected to VirtualStageBridge "
+                f"(got driver={status.get('driver')!r}, state={status.get('state')!r})"
+            )
         return await discover(self.cfg, self.client)
 
     async def submit(
@@ -74,9 +86,14 @@ class GatewayClient:
             )
             intent.update(type="tap", pixel_xy=center(box), bbox_px=box)
         response = await self.client.post(
-            self.base + "/actions", json={"intent": intent, "options": {"seed": seed}}
+            self.base + "/actions",
+            json={"intent": intent, "options": {"seed": seed}},
+            headers={"Connection": "close"},
         )
         data: dict[str, Any] = response.raise_for_status().json()
         if data.get("status") != "completed" or data.get("dry_run"):
-            raise RuntimeError("Gateway did not execute the action")
+            raise RuntimeError(
+                "Gateway did not execute the action "
+                f"(status={data.get('status')!r}, dry_run={data.get('dry_run')!r})"
+            )
         return data

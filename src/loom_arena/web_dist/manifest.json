@@ -1,48 +1,72 @@
 {
+  "_Formula-fYxyzOoE.js": {
+    "file": "assets/Formula-fYxyzOoE.js",
+    "name": "Formula",
+    "imports": [
+      "_react-DECisQQf.js",
+      "_primitives-DZb0uapT.js",
+      "_index-BPncysPA.js"
+    ]
+  },
+  "_ReportParts-Da-UnDi0.js": {
+    "file": "assets/ReportParts-Da-UnDi0.js",
+    "name": "ReportParts",
+    "imports": [
+      "_react-DECisQQf.js",
+      "_index-BPncysPA.js",
+      "_insights-BlTZSZg3.js"
+    ]
+  },
   "_dom-Dh8Fu-tR.js": {
     "file": "assets/dom-Dh8Fu-tR.js",
     "name": "dom"
   },
-  "_index-CW8x6cL0.css": {
-    "file": "assets/index-CW8x6cL0.css",
-    "src": "_index-CW8x6cL0.css"
-  },
-  "_index-Cl05YLK0.js": {
-    "file": "assets/index-Cl05YLK0.js",
+  "_index-BPncysPA.js": {
+    "file": "assets/index-BPncysPA.js",
     "name": "index",
     "imports": [
       "_modulepreload-polyfill-B5Qt9EMX.js",
       "_react-DECisQQf.js",
-      "_primitives-BhFUP976.js"
+      "_primitives-DZb0uapT.js"
     ],
     "dynamicImports": [
+      "src/insights/Checkup.tsx",
       "src/archive/Archive.tsx",
       "src/archive/Compare.tsx",
       "src/archive/Compare.tsx",
       "src/insights/Lessons.tsx",
       "src/insights/Report.tsx",
       "src/workbench/Pair.tsx",
-      "src/session/Live.tsx"
+      "src/workbench/Hardware.tsx",
+      "src/workbench/Hardware.tsx"
     ],
     "css": [
-      "assets/index-CW8x6cL0.css"
+      "assets/index-CtDlO8Kd.css"
     ]
   },
-  "_insights-CrQkKCG3.js": {
-    "file": "assets/insights-CrQkKCG3.js",
-    "name": "insights",
+  "_index-COPoEq6Y.js": {
+    "file": "assets/index-COPoEq6Y.js",
+    "name": "index",
     "imports": [
       "_react-DECisQQf.js",
-      "_primitives-BhFUP976.js",
-      "_index-Cl05YLK0.js"
-    ],
-    "css": [
-      "assets/insights-D91FWCxu.css"
+      "_primitives-DZb0uapT.js",
+      "_index-BPncysPA.js"
     ]
   },
-  "_insights-D91FWCxu.css": {
-    "file": "assets/insights-D91FWCxu.css",
-    "src": "_insights-D91FWCxu.css"
+  "_index-CtDlO8Kd.css": {
+    "file": "assets/index-CtDlO8Kd.css",
+    "src": "_index-CtDlO8Kd.css"
+  },
+  "_insights-BlTZSZg3.js": {
+    "file": "assets/insights-BlTZSZg3.js",
+    "name": "insights",
+    "css": [
+      "assets/insights-CicbfEAA.css"
+    ]
+  },
+  "_insights-CicbfEAA.css": {
+    "file": "assets/insights-CicbfEAA.css",
+    "src": "_insights-CicbfEAA.css"
   },
   "_interference-m1HhuCc8.js": {
     "file": "assets/interference-m1HhuCc8.js",
@@ -69,8 +93,8 @@
     "file": "assets/modulepreload-polyfill-B5Qt9EMX.js",
     "name": "modulepreload-polyfill"
   },
-  "_primitives-BhFUP976.js": {
-    "file": "assets/primitives-BhFUP976.js",
+  "_primitives-DZb0uapT.js": {
+    "file": "assets/primitives-DZb0uapT.js",
     "name": "primitives",
     "imports": [
       "_react-DECisQQf.js"
@@ -144,52 +168,73 @@
     ]
   },
   "src/archive/Archive.tsx": {
-    "file": "assets/Archive-DSVEuIL1.js",
+    "file": "assets/Archive-BiHaST0s.js",
     "name": "Archive",
     "src": "src/archive/Archive.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_index-Cl05YLK0.js",
-      "_primitives-BhFUP976.js",
+      "_index-BPncysPA.js",
+      "_primitives-DZb0uapT.js",
+      "_index-COPoEq6Y.js",
       "_modulepreload-polyfill-B5Qt9EMX.js"
     ]
   },
   "src/archive/Compare.tsx": {
-    "file": "assets/Compare-Diqr0Kiq.js",
+    "file": "assets/Compare-C13aQLv_.js",
     "name": "Compare",
     "src": "src/archive/Compare.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_index-Cl05YLK0.js",
-      "_primitives-BhFUP976.js",
+      "_index-BPncysPA.js",
+      "_ReportParts-Da-UnDi0.js",
+      "_primitives-DZb0uapT.js",
+      "_modulepreload-polyfill-B5Qt9EMX.js",
+      "_insights-BlTZSZg3.js"
+    ]
+  },
+  "src/insights/Checkup.tsx": {
+    "file": "assets/Checkup-B-vXE5Rz.js",
+    "name": "Checkup",
+    "src": "src/insights/Checkup.tsx",
+    "isDynamicEntry": true,
+    "imports": [
+      "_react-DECisQQf.js",
+      "_insights-BlTZSZg3.js",
+      "_ReportParts-Da-UnDi0.js",
+      "_primitives-DZb0uapT.js",
+      "_index-BPncysPA.js",
       "_modulepreload-polyfill-B5Qt9EMX.js"
     ]
   },
   "src/insights/Lessons.tsx": {
-    "file": "assets/Lessons-T46w7JRj.js",
+    "file": "assets/Lessons-Dsh9iOOg.js",
     "name": "Lessons",
     "src": "src/insights/Lessons.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_insights-CrQkKCG3.js",
-      "_index-Cl05YLK0.js",
-      "_primitives-BhFUP976.js",
+      "_insights-BlTZSZg3.js",
+      "_Formula-fYxyzOoE.js",
+      "_index-BPncysPA.js",
+      "_primitives-DZb0uapT.js",
       "_modulepreload-polyfill-B5Qt9EMX.js"
     ]
   },
   "src/insights/Report.tsx": {
-    "file": "assets/Report-DMD1bqEd.js",
+    "file": "assets/Report-Bk7kjJFq.js",
     "name": "Report",
     "src": "src/insights/Report.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_index-Cl05YLK0.js",
-      "_insights-CrQkKCG3.js",
-      "_primitives-BhFUP976.js",
+      "_index-BPncysPA.js",
+      "_ReportParts-Da-UnDi0.js",
+      "_Formula-fYxyzOoE.js",
+      "_insights-BlTZSZg3.js",
+      "_primitives-DZb0uapT.js",
+      "_index-COPoEq6Y.js",
       "_modulepreload-polyfill-B5Qt9EMX.js"
     ]
   },
@@ -199,29 +244,32 @@
     "src": "src/mobile/channel.ts",
     "isEntry": true
   },
-  "src/session/Live.tsx": {
-    "file": "assets/Live-COxHKL_K.js",
-    "name": "Live",
-    "src": "src/session/Live.tsx",
+  "src/workbench/Hardware.tsx": {
+    "file": "assets/Hardware-C-pzxCRq.js",
+    "name": "Hardware",
+    "src": "src/workbench/Hardware.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_index-Cl05YLK0.js",
-      "_modulepreload-polyfill-B5Qt9EMX.js",
-      "_primitives-BhFUP976.js"
+      "_index-BPncysPA.js",
+      "_index-COPoEq6Y.js",
+      "_primitives-DZb0uapT.js",
+      "_modulepreload-polyfill-B5Qt9EMX.js"
     ]
   },
   "src/workbench/Pair.tsx": {
-    "file": "assets/Pair-Iw6xjXd4.js",
+    "file": "assets/Pair-7sPwnr3k.js",
     "name": "Pair",
     "src": "src/workbench/Pair.tsx",
     "isDynamicEntry": true,
     "imports": [
       "_react-DECisQQf.js",
-      "_index-Cl05YLK0.js",
+      "_index-BPncysPA.js",
       "src/archive/Compare.tsx",
       "_modulepreload-polyfill-B5Qt9EMX.js",
-      "_primitives-BhFUP976.js"
+      "_primitives-DZb0uapT.js",
+      "_ReportParts-Da-UnDi0.js",
+      "_insights-BlTZSZg3.js"
     ]
   }
 }

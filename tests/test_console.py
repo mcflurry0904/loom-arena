@@ -382,3 +382,123 @@ def test_launch_does_not_override_explicit_port(monkeypatch):
         result = CliRunner().invoke(app, ["serve", "--port", str(port), "--open"])
         assert result.exit_code == 1
         assert str(port) in result.output
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected_tokens"),
+    [
+        ("read_error", ("ReadError", "通信中断")),
+        ("read_timeout", ("ReadTimeout", "超时")),
+        ("http_503", ("503", "RACK_BUSY")),
+        ("ws_disconnect", ("ConnectionError", "监听中断")),
+        ("receipt_timeout", ("TimeoutError", "触控回执超时")),
+    ],
+)
+def test_gateway_midrun_errors_surface_real_cause_and_log_traceback(
+    monkeypatch, caplog, kind, expected_tokens
+):
+    import logging
+
+    from loom_arena.config import load_strategy
+
+    cfg = load_config()
+    cfg.probe.slots = ["phone_01"]
+    cfg.gateway.timeout_sec = 0.15 if kind == "receipt_timeout" else 5.0
+    fast_strat = load_strategy("naive_round_robin")
+    fast_strat.scheduling.inter_action_sec_mean = 0.005
+    fast_strat.scheduling.inter_action_sec_std = 0.0
+
+    post_count = 0
+
+    def handle(request):
+        nonlocal post_count
+        if request.url.path.endswith("/status"):
+            return httpx.Response(200, json={"driver": "virtual", "state": "idle"})
+        if request.url.path.endswith("/slots"):
+            return httpx.Response(200, json={"slots": [SLOT]})
+        post_count += 1
+        if post_count == 2:
+            if kind == "read_error":
+                raise httpx.ReadError("")
+            if kind == "read_timeout":
+                raise httpx.ReadTimeout("read timed out")
+            if kind == "http_503":
+                return httpx.Response(
+                    503, json={"error": {"code": "RACK_BUSY", "message": "rack in use"}}
+                )
+        return httpx.Response(200, json={"status": "completed", "dry_run": False})
+
+    orig_client = httpx.AsyncClient
+
+    def mock_client(**kwargs):
+        kwargs["transport"] = httpx.MockTransport(handle)
+        return orig_client(**kwargs)
+
+    @asynccontextmanager
+    async def mock_listen(bridge):
+        async def feed():
+            await asyncio.sleep(0.02)
+            bridge.consume(frame("down", 100, 100), "phone_01")
+            bridge.consume(frame("up", 180, 100), "phone_01")
+            if kind == "ws_disconnect":
+                await asyncio.sleep(0.03)
+                raise ConnectionError("Virtual stage disconnected")
+
+        import asyncio
+
+        async with asyncio.TaskGroup() as group:
+            task = group.create_task(feed())
+            try:
+                yield
+            finally:
+                task.cancel()
+
+    monkeypatch.setattr(httpx, "AsyncClient", mock_client)
+    monkeypatch.setattr(VirtualStageBridge, "listen", mock_listen)
+    monkeypatch.setattr(console, "load_strategy", lambda *a, **kw: fast_strat)
+
+    with (
+        caplog.at_level(logging.ERROR),
+        SessionStore(":memory:") as db,
+        local_client(create_app(cfg, db)) as c,
+    ):
+        rid, sid = phone(db)
+        tap(db, sid)
+        db.end_session(sid)
+        assert (
+            c.post(
+                API + "jobs", json={"mode": "gateway", "baseline": rid, "actions": 2}
+            ).status_code
+            == 202
+        )
+        job = wait(c, "failed")
+    assert "请确认网关连接空闲的虚拟机柜" not in job["error"]
+    for token in expected_tokens:
+        assert token in job["error"], (kind, job["error"])
+    assert any(
+        "考场任务未完成" in rec.getMessage() and rec.exc_info is not None for rec in caplog.records
+    )
+
+
+def test_gateway_preflight_missing_slots_error(monkeypatch):
+    def handle(request):
+        if request.url.path.endswith("/status"):
+            return httpx.Response(200, json={"driver": "virtual", "state": "idle"})
+        return httpx.Response(200, json={"slots": [SLOT]})
+
+    orig_client = httpx.AsyncClient
+
+    def mock_client(**kwargs):
+        kwargs["transport"] = httpx.MockTransport(handle)
+        return orig_client(**kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", mock_client)
+    with SessionStore(":memory:") as db, local_client(create_app(store=db)) as c:
+        rid, sid = phone(db)
+        tap(db, sid)
+        db.end_session(sid)
+        assert c.post(API + "jobs", json={"mode": "gateway", "baseline": rid}).is_success
+        job = wait(c, "failed")
+        assert "启动前校验失败" in job["error"]
+        assert "缺少配置槽位" in job["error"]
+        assert "Missing slots" in job["error"]

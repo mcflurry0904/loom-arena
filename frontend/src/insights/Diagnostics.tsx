@@ -2,6 +2,7 @@ import { Button, Tag } from 'antd'
 import { DownOutlined, UpOutlined } from '@ant-design/icons'
 import { useState, type ReactNode } from 'react'
 import { HelpTerm } from '../Guide'
+import { go } from '../navigation'
 import { Formula } from './Formula'
 import { format } from './experiments'
 import { evidence, gateInfo, risks } from './math'
@@ -26,7 +27,14 @@ function Detail({ index }: { index?: number }) {
         <Button type="link" aria-expanded={open} onClick={() => setOpen(!open)}>
           {open ? '收起原理' : '看公式和例子'}
         </Button>
-        {open && <Formula chapter={index} />}
+        {open && (
+          <>
+            <Button onClick={() => go('lessons', { chapter: String(index) })}>
+              去公式实验室动手试
+            </Button>
+            <Formula chapter={index} />
+          </>
+        )}
       </>
     )
   )

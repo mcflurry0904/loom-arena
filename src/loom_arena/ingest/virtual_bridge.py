@@ -38,10 +38,16 @@ class Slot(BaseModel):
 async def discover(config: ArenaConfig, client: httpx.AsyncClient) -> dict[str, Slot]:
     g = config.gateway
     try:
-        response = await client.get(f"{g.base_url.rstrip('/')}/api/v1/racks/{g.rack_id}/slots")
+        response = await client.get(
+            f"{g.base_url.rstrip('/')}/api/v1/racks/{g.rack_id}/slots",
+            headers={"Connection": "close"},
+        )
         rows = response.raise_for_status().json()["slots"]
     except httpx.HTTPError:
-        response = await client.get(config.virtual_stage.http_base_url.rstrip("/") + "/api/slots")
+        response = await client.get(
+            config.virtual_stage.http_base_url.rstrip("/") + "/api/slots",
+            headers={"Connection": "close"},
+        )
         rows = response.raise_for_status().json()
     return {s.slot_id: s for s in map(Slot.model_validate, rows)}
 

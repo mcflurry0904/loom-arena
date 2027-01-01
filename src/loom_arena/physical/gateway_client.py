@@ -63,9 +63,15 @@ class GatewayClient:
             )
         except (OSError, WebSocketException) as exc:
             raise ConnectionError(f"无法订阅网关报警事件，已停止发考。{exc}") from exc
+        timeout = httpx.Timeout(self.timeout, connect=min(5.0, self.timeout))
         self.http = await self.stack.enter_async_context(
             httpx.AsyncClient(
-                base_url=self.base, timeout=self.timeout, trust_env=False, transport=self.transport
+                base_url=self.base,
+                timeout=timeout,
+                trust_env=False,
+                limits=httpx.Limits(max_keepalive_connections=0),
+                headers={"Connection": "close"},
+                transport=self.transport,
             )
         )
         self.reader = asyncio.create_task(self._read(stream))

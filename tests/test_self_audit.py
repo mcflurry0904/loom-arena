@@ -11,7 +11,9 @@ from loom_arena.storage import SessionStore
 async def test_audit_replays_and_measures_raw_inputs():
     cfg = load_config()
     with SessionStore(":memory:") as store:
-        result = await audit.self_audit(cfg, store)
+        stages = []
+        result = await audit.self_audit(cfg, store, stages.append)
+        assert [stage.split()[-1] for stage in stages] == ["(1/3)", "(2/3)", "(3/3)"]
         assert not store.list_runs()
     assert result.matrix == {"tp": 8, "fn": 0, "tn": 2, "fp": 0, "inconclusive": 0}
     assert result.verdict == "PASS"

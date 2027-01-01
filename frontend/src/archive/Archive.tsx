@@ -1,36 +1,46 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { App, Button, Dropdown, Input, Modal, Segmented, Table, Tooltip } from 'antd'
-import {
-  EllipsisOutlined,
-  FileDoneOutlined,
-  SwapOutlined,
-  SearchOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons'
+import { App, Button, Dropdown, Empty, Input, Modal, Segmented, Table, Tooltip } from 'antd'
+import { EllipsisOutlined, SwapOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons'
 import { date, Loading } from '../common'
 import { HelpTerm } from '../Guide'
 import { client, resultPath } from '../api/client'
-import { useAction, useArchive, useLibrary, useRefresh } from '../api/hooks'
-import { go, useRoute } from '../navigation'
-import { action, comparable, kinds, merge, pair, show, type Kind, type Row } from './records'
-import { Title, Grade } from './Recent'
+import { busy, useAction, useArchive, useJob, useLibrary, useRefresh } from '../api/hooks'
+import { go, useDeskRoute } from '../navigation'
+import {
+  action,
+  filterRows,
+  filters,
+  kinds,
+  merge,
+  pair,
+  show,
+  type Filter,
+  type Row,
+} from './records'
+import { Title, Grade } from './RecordCells'
 
-const keys = ['all', ...Object.keys(kinds)]
 export default function Archive() {
+  const tab = useDeskRoute().args.get('tab') || ''
+  const filter = Object.hasOwn(filters, tab) ? (tab as Filter) : 'all'
+  return <Records key={filter} filter={filter} />
+}
+
+function Records({ filter }: { filter: Filter }) {
   const library = useLibrary(),
     archive = useArchive(),
+    job = useJob(),
     refresh = useRefresh()
-  const { args } = useRoute()
-  const [filter, filterBy] = useState(keys[Number(args.get('tab'))] ?? 'all')
   const [term, search] = useState('')
   const [selected, select] = useState<string[]>([])
   const [renaming, rename] = useState<Row>()
   const [name, setName] = useState('')
   const { message, modal } = App.useApp()
   const edit = useAction(
-    (data: { id: string; name?: string; make_default?: boolean }) =>
-      client.edit(data.id, { name: data.name, make_default: data.make_default }),
+    ({ row, name }: { row: Row; name?: string }) =>
+      row.entry && name
+        ? client.renameExam(row.id, name)
+        : client.edit(row.id, name ? { name } : { make_default: true }),
     () => {
       rename(undefined)
       void refresh()
@@ -43,7 +53,10 @@ export default function Archive() {
       if (r.entry) {
         await client.removeExam(r.id)
         cache.removeQueries({ queryKey: ['snapshot', resultPath(r.id, 'json')] })
-      } else await client.remove(r.id)
+      } else {
+        await client.remove(r.id)
+        cache.removeQueries({ queryKey: ['activity', r.id] })
+      }
       return r.id
     },
     (id) => {
@@ -56,37 +69,53 @@ export default function Archive() {
     return <Loading error={library.error || archive.error} retry={refresh} />
   const data = library.data
   const all = merge(data, archive.data)
-  const rows = all.filter(
-    (r) =>
-      (filter === 'all' || filter === r.kind) &&
-      [r.id, r.title, r.run?.name, r.entry?.exam_id, r.verdict, r.detail, kinds[r.kind]]
-        .join(' ')
-        .toLowerCase()
-        .includes(term.toLowerCase().trim()),
-  )
-  const picks = selected.map((id) => all.find((r) => r.id === id)).filter((r): r is Row => !!r)
+  const rows = filterRows(all, filter, term)
+  const picks = selected
+    .map((id) => all.find((r) => r.id === id))
+    .filter((r): r is Row => !!r)
+    .sort((a, b) => a.date - b.date)
+  const mode = picks.length === 2 ? pair(picks[0], picks[1]) : undefined
   function compare() {
     let [a, b] = picks
-    if (!a || !b) return
-    const mode = pair(a, b)
-    if (mode === 'mirror' ? b.kind === 'human_mirror' : a.date > b.date) [a, b] = [b, a]
+    if (!mode) return
+    if (mode === 'mirror' && b.kind === 'human_mirror') [a, b] = [b, a]
     go('diff', { compare: mode, previous: a.id, candidate: b.id })
   }
+  function save() {
+    if (renaming && name.trim() && !edit.isPending)
+      edit.mutate({ row: renaming, name: name.trim() })
+  }
   function menu(r: Row) {
-    const items = r.run ? [{ key: 'rename', label: '修改备注名' }] : []
+    const items = [{ key: 'rename', label: '修改备注名' }]
+    if (r.kind === 'human')
+      items.push({ key: 'record', label: r.run?.online ? '查看进度' : '继续录制' })
     if (r.kind === 'human' && r.run?.stroke_count && r.id !== data.default)
       items.push({ key: 'default', label: '设为默认标准卷' })
-    if (r.kind === 'behavior') items.push({ key: 'analyze', label: '重新选择参考卷' })
+    if (r.kind === 'reference') items.push({ key: 'simulate', label: '用于离线模拟' })
+    if (r.kind === 'behavior' && r.run?.report)
+      items.push({ key: 'analyze', label: '重新选择参考卷' })
+    const protectedBy = busy(job.data) ? '任务进行中' : r.run?.online ? '录制中' : ''
     return (
       <Dropdown
+        disabled={remove.isPending || edit.isPending}
         menu={{
-          items: [...items, { key: 'delete', label: '删除考卷', danger: true }],
+          items: [
+            ...items,
+            {
+              key: 'delete',
+              label: protectedBy ? '删除考卷（' + protectedBy + '）' : '删除考卷',
+              danger: true,
+              disabled: !!protectedBy,
+            },
+          ],
           onClick: ({ key }) => {
-            if (key === 'rename' && r.run) {
-              setName(r.run.name)
+            if (key === 'rename') {
+              setName(r.run?.name ?? r.title)
               rename(r)
             }
-            if (key === 'default') edit.mutate({ id: r.id, make_default: true })
+            if (key === 'default') edit.mutate({ row: r })
+            if (key === 'record') go('record', { id: r.id })
+            if (key === 'simulate') go('simulation', { baseline: r.id })
             if (key === 'analyze') go('analyze', { candidate: r.id })
             if (key === 'delete')
               modal.confirm({
@@ -104,7 +133,7 @@ export default function Archive() {
                 okText: '确认删除',
                 cancelText: '取消',
                 okButtonProps: { danger: true },
-                onOk: () => remove.mutate(r),
+                onOk: () => remove.mutateAsync(r),
               })
           },
         }}
@@ -113,7 +142,7 @@ export default function Archive() {
         <Button
           size="small"
           type="text"
-          disabled={remove.isPending}
+          loading={edit.isPending && edit.variables.row.id === r.id}
           aria-label={'管理 ' + r.title}
           icon={<EllipsisOutlined />}
         />
@@ -126,26 +155,25 @@ export default function Archive() {
         <div>
           <h1>考卷档案</h1>
           <p>
-            勾选两份机器卷查看前后变化，或选同题的人手卷与机器卷逐题对照。溯源等级{' '}
-            <HelpTerm term="source" />
+            {filter === 'dev'
+              ? '离线模拟、实验与自检记录仅供联调。'
+              : '勾选两份同类记录查看前后变化。硬件校准需选择同一套题。'}{' '}
+            数据来源 <HelpTerm term="source" />
           </p>
         </div>
-        <div className="tools">
-          <Button icon={<ReloadOutlined />} onClick={() => void refresh()} aria-label="刷新档案" />
-          <Button icon={<FileDoneOutlined />} onClick={() => go('diff', { compare: 'joint' })}>
-            综合联考总单
-          </Button>
-        </div>
+        <Button
+          icon={<ReloadOutlined />}
+          loading={library.isFetching || archive.isFetching}
+          onClick={() => void refresh()}
+          aria-label="刷新档案"
+        />
       </div>
       <div className="row filters">
         <div className="scroll">
           <Segmented
             value={filter}
-            onChange={filterBy}
-            options={keys.map((k) => ({
-              value: k,
-              label: k === 'all' ? '全部' : kinds[k as Kind],
-            }))}
+            onChange={(value) => go('library', { tab: value === 'all' ? undefined : value }, true)}
+            options={Object.entries(filters).map(([value, label]) => ({ value, label }))}
           />
         </div>
         <Input
@@ -163,23 +191,20 @@ export default function Archive() {
             <strong>已选 {picks.length}/2</strong> {picks.map((p) => p.title).join(' / ')}
             <small>
               {picks.length === 1
-                ? picks[0].kind === 'behavior'
-                  ? '再选一份机器行为卷'
-                  : picks[0].kind === 'human_mirror'
-                    ? '再选一份同题的机器体能卷'
-                    : '再选一次相同考卷的记录'
-                : '可在对比前核对顺序'}
+                ? picks[0].kind === 'human_mirror'
+                  ? '再选一份同题记录，可和机器逐题对照'
+                  : picks[0].kind === 'physical'
+                    ? '再选一份相同考卷的记录'
+                    : '再选一份' + kinds[picks[0].kind]
+                : mode === 'mirror'
+                  ? '按题目逐项配对'
+                  : '按记录时间从早到晚排列'}
             </small>
           </div>
           <div className="tools">
             <Button onClick={() => select([])}>清空</Button>
-            <Button
-              type="primary"
-              disabled={picks.length < 2}
-              onClick={compare}
-              icon={<SwapOutlined />}
-            >
-              {picks.some((r) => r.kind === 'human_mirror') ? '机手同卷对照' : '前后对比'}
+            <Button type="primary" disabled={!mode} onClick={compare} icon={<SwapOutlined />}>
+              {mode === 'mirror' ? '机手同卷对照' : '前后对比'}
             </Button>
           </div>
         </div>
@@ -187,6 +212,32 @@ export default function Archive() {
       <Table<Row>
         dataSource={rows}
         rowKey="id"
+        locale={{
+          emptyText: (
+            <Empty
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              description={
+                term.trim()
+                  ? '没有匹配的记录'
+                  : filter === 'dev'
+                    ? '还没有开发记录'
+                    : filter === 'physical'
+                      ? '还没有硬件校准单'
+                      : filter === 'behavior'
+                        ? '还没有机器答卷'
+                        : '还没有答卷，先去仿人评测录一份自己的答卷。'
+              }
+            >
+              {term.trim() ? (
+                <Button onClick={() => search('')}>清除搜索</Button>
+              ) : filter === 'physical' ? (
+                <Button href="#hardware">去硬件校准</Button>
+              ) : (
+                filter !== 'dev' && <Button href="#home">去仿人评测</Button>
+              )}
+            </Empty>
+          ),
+        }}
         scroll={{ x: 850 }}
         pagination={{ pageSize: 12, showSizeChanger: false, hideOnSinglePage: true }}
         rowSelection={{
@@ -197,16 +248,12 @@ export default function Archive() {
           getCheckboxProps: (r) => ({
             'aria-label': '选择 ' + r.title,
             disabled:
-              !comparable(r) ||
-              (!selected.includes(r.id) &&
-                (picks.length >= 2 || (!!picks.length && !pair(picks[0], r)))),
+              !selected.includes(r.id) &&
+              (picks.length >= 2 || (!!picks.length && !pair(picks[0], r))),
           }),
           renderCell: (_checked, r, _index, node) =>
-            !comparable(r) ? null : selected.length &&
-              !selected.includes(r.id) &&
-              picks[0] &&
-              !pair(picks[0], r) ? (
-              <Tooltip title="请选择同类行为卷或同题体能卷">
+            selected.length && !selected.includes(r.id) && picks[0] && !pair(picks[0], r) ? (
+              <Tooltip title="请选择同类记录，校准单还需同题">
                 <span>{node}</span>
               </Tooltip>
             ) : (
@@ -224,9 +271,9 @@ export default function Archive() {
               </Tooltip>
             ),
           },
-          { title: '类型', width: 130, render: (_, r) => kinds[r.kind] },
+          { title: '类型', width: 164, render: (_, r) => kinds[r.kind] },
           {
-            title: '考试时间',
+            title: '记录时间',
             width: 190,
             sorter: (a, b) => a.date - b.date,
             render: (_, r) => <time>{date(r.date)}</time>,
@@ -253,14 +300,16 @@ export default function Archive() {
         okText="保存"
         okButtonProps={{ disabled: !name.trim() }}
         confirmLoading={edit.isPending}
-        onOk={() => renaming && edit.mutate({ id: renaming.id, name: name.trim() })}
+        onOk={save}
       >
         <Input
           aria-label="备注名"
           maxLength={128}
           value={name}
           onChange={(e) => setName(e.target.value)}
+          onPressEnter={save}
         />
+        {renaming?.entry && <small>备注只用于查找，保留原报告中的考卷名称和测量结果。</small>}
       </Modal>
     </>
   )

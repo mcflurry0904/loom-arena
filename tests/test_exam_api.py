@@ -39,7 +39,13 @@ def test_archive_round_trip(tmp_path):
             assert len(job["events"]) == 18
             assert (tmp_path / ids[-1] / "physical_report.html").is_file()
         url = API + "exam-results/" + ids[1]
-        assert c.get(url + ".json").json()["overall_status"] == "PASS"
+        original = c.get(url + ".json").json()
+        assert original["overall_status"] == "PASS"
+        assert c.patch(url, json={"name": "  "}).status_code == 422
+        assert c.patch(url, json={"name": "A", "make_default": True}).status_code == 422
+        assert c.patch(url, json={"name": "  装机复查  "}).is_success
+        assert c.get(API + "exam-results").json()[0]["title"] == "装机复查"
+        assert c.get(url + ".json").json() == original
         assert "评测溯源" in c.get(url + ".html").text
         diff = c.get(url + ".html?previous=" + ids[0] + "&download=true")
         assert "physical_diff.html" in diff.headers["content-disposition"]
@@ -67,10 +73,12 @@ def test_archive_round_trip(tmp_path):
             {"Sec-Fetch-Site": "cross-site"},
         ):
             assert c.delete(url, headers=headers).status_code == 403
+            assert c.patch(url, json={"name": "test"}, headers=headers).status_code == 403
         for rid in ("challenge", a["run_id"], ids[1]):
             endpoint = API + "exam-results/" + rid
             assert c.delete(endpoint).is_success
             assert c.get(endpoint + ".json").status_code == 404
+            assert c.patch(endpoint, json={"name": "test"}).status_code == 404
             assert c.delete(endpoint).status_code == 404
         assert [e["run_id"] for e in c.get(API + "exam-results").json()] == [ids[0]]
         assert db.latest_results() == (db.exam_result(ids[0]), None, None)
@@ -84,24 +92,34 @@ def test_delete_blocked_during_physical_and_audit(tmp_path, monkeypatch):
     cfg.arena.artifacts_dir = tmp_path
     entered, resume = threading.Event(), threading.Event()
 
-    async def slow_audit(*_):
+    async def slow_audit(cfg, db, progress):
+        progress("正在复核独立样本")
         entered.set()
         assert resume.wait(10)
         return audit_fixture()
 
-    monkeypatch.setattr("loom_arena.exam_api.self_audit", slow_audit)
+    monkeypatch.setattr("loom_arena.exams.self_audit.self_audit", slow_audit)
     with SessionStore(":memory:") as db, local_client(create_app(cfg, store=db)) as c:
         snapshot = audit_fixture()
         db.save_exam(snapshot)
+        rid, sid = phone(db)
+        tap(db, sid)
+        db.end_session(sid)
         url = API + "exam-results/" + snapshot.run_id
         with ThreadPoolExecutor(max_workers=1) as pool:
             audit = pool.submit(c.post, API + "self-audit")
             try:
                 assert entered.wait(10)
+                job = c.get(API + "jobs").json()
+                assert job["mode"] == "self-audit" and job["phase"] == "grading"
+                assert job["detail"] == "正在复核独立样本"
+                assert c.post(API + "jobs", json={"mode": "demo"}).status_code == 409
                 assert c.delete(url).status_code == 409
+                assert c.delete(API + "runs/" + rid).status_code == 409
             finally:
                 resume.set()
-            assert audit.result().is_success
+            result = audit.result()
+            assert result.is_success and result.json()["run_id"] == wait(c)["run_id"]
         with c.websocket_connect("/ws/mobile") as ws:
             sync(ws)
             assert c.post(API + "physical", json=START).status_code == 202
@@ -109,6 +127,30 @@ def test_delete_blocked_during_physical_and_audit(tmp_path, monkeypatch):
             assert db.exam_result(snapshot.run_id) == snapshot
         wait(c, "failed")
         assert c.delete(url).is_success
+
+
+def test_audit_job_reports_failure_and_releases_desk(tmp_path, monkeypatch):
+    cfg = load_config()
+    cfg.arena.artifacts_dir = tmp_path
+
+    async def broken(*args):
+        raise RuntimeError("audit interrupted")
+
+    with SessionStore(":memory:") as db, local_client(create_app(cfg, store=db)) as c:
+        with monkeypatch.context() as patch:
+            patch.setattr("loom_arena.exams.self_audit.self_audit", broken)
+            assert c.post(API + "self-audit").status_code == 500
+            failed = wait(c, "failed")
+            assert "自检" in failed["error"] and not db.exam_library()
+        response = c.post(API + "jobs", json={"mode": "self-audit"})
+        assert response.status_code == 202
+        started = response.json()
+        assert started["phase"] == "preparing" and "自检" in started["detail"]
+        job = wait(c)
+        assert job["id"] == started["id"] != failed["id"]
+        assert started["total_elapsed"] < job["total_elapsed"]
+        assert c.get(API + "jobs").json()["total_elapsed"] == job["total_elapsed"]
+        assert db.exam_result(job["run_id"]).matrix["tp"] == 8
 
 
 def test_remote_blocked():
@@ -121,6 +163,7 @@ def test_remote_blocked():
         for route in ("exams", "exam-results", "exam-results/id.json", "joint_scorecard.html"):
             assert c.get(API + route).status_code == 403
         assert c.post(API + "self-audit").status_code == 403
+        assert c.post(API + "jobs", json={"mode": "self-audit"}).status_code == 403
         assert c.delete(API + "exam-results/any").status_code == 403
         assert c.get("/api/v1/cloth/config").status_code == 403
         assert "interference" in c.get("/api/v1/ingest/scene").json()

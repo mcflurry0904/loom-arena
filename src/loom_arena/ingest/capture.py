@@ -21,13 +21,20 @@ async def record(
     stop: asyncio.Event | None = None,
     *,
     weaver_port: int | None = None,
+    verifying: Callable[[], None] | None = None,
 ) -> int:
     import httpx
 
     from ..red_probe.strategies import scenes
     from .virtual_bridge import VirtualStageBridge, discover
 
-    async with httpx.AsyncClient(timeout=cfg.gateway.timeout_sec) as client:
+    timeout = httpx.Timeout(cfg.gateway.timeout_sec, connect=min(5.0, cfg.gateway.timeout_sec))
+    async with httpx.AsyncClient(
+        timeout=timeout,
+        trust_env=False,
+        limits=httpx.Limits(max_keepalive_connections=0),
+        headers={"Connection": "close"},
+    ) as client:
         layout = await discover(cfg, client)
     selected = list(layout) if slots is None else [s.strip() for s in slots.split(",")]
     if not selected or not all(selected) or len(set(selected)) != len(selected):
@@ -78,6 +85,8 @@ async def record(
     if weaver_port:
         from .weaver import verify_capture
 
+        if verifying:
+            verifying()
         # Unavailable or incomplete evidence leaves the capture at virtual grade.
         with suppress(httpx.HTTPError, OSError, KeyError, ValueError, TypeError, AttributeError):
             await verify_capture(db, run.run_id, weaver_port)

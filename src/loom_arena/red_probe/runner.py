@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 
 import httpx
 import numpy as np
@@ -13,7 +14,13 @@ from .strategies import Planner, scenes, schedule
 
 
 async def gateway_probe(
-    store: SessionStore, cfg: ArenaConfig, strategy: Strategy, run: Run, client: httpx.AsyncClient
+    store: SessionStore,
+    cfg: ArenaConfig,
+    strategy: Strategy,
+    run: Run,
+    client: httpx.AsyncClient,
+    *,
+    ready: Callable[[], None] | None = None,
 ) -> None:
     gateway = GatewayClient(cfg, client)
     slots = await gateway.slots()
@@ -45,6 +52,8 @@ async def gateway_probe(
     last = None
     try:
         async with bridge.listen():
+            if ready:
+                ready()
             for i, slot in enumerate(schedule(cfg.probe, strategy, rng)):
                 model = bridge.scenes[slot]
                 action = planner.choose(model, last is not None and last != slot)
@@ -72,6 +81,7 @@ async def run_probe(
     *,
     run_id: str | None = None,
     name: str | None = None,
+    ready: Callable[[], None] | None = None,
 ) -> Run:
     local = cfg.probe.mode == "sim_local"
     run = store.create_run(
@@ -87,8 +97,15 @@ async def run_probe(
     if local:
         await asyncio.to_thread(simulate, store, cfg, strategy, run)
     else:
+        timeout = httpx.Timeout(
+            cfg.gateway.timeout_sec, connect=min(5.0, cfg.gateway.timeout_sec)
+        )
         async with httpx.AsyncClient(
-            timeout=cfg.gateway.timeout_sec, transport=transport
+            timeout=timeout,
+            trust_env=False,
+            limits=httpx.Limits(max_keepalive_connections=0),
+            headers={"Connection": "close"},
+            transport=transport,
         ) as client:
-            await gateway_probe(store, cfg, strategy, run, client)
+            await gateway_probe(store, cfg, strategy, run, client, ready=ready)
     return run

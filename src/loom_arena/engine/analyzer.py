@@ -1,5 +1,7 @@
 """公平阅卷。角色只用来检查参考卷，策略名、备注和来源不会传给评分函数。"""
 
+from collections.abc import Callable
+
 import numpy as np
 
 from ..config import Analysis
@@ -14,7 +16,13 @@ from .scorer import ensemble, hints, score_matrix, score_micro, score_session
 
 
 def analyze(
-    store: SessionStore, baseline_id: str, candidate_id: str, cfg: Analysis, exam_id: str = ""
+    store: SessionStore,
+    baseline_id: str,
+    candidate_id: str,
+    cfg: Analysis,
+    exam_id: str = "",
+    *,
+    progress: Callable[[str], None] | None = None,
 ) -> ArenaReport:
     baseline = store.get_run(baseline_id)
     candidate = store.get_run(candidate_id)
@@ -24,18 +32,31 @@ def analyze(
     def load(rid: str) -> Sample:
         return Sample(store.sessions(rid), store.strokes(rid), store.events(rid))
 
+    if progress:
+        progress("正在读取触控与页面事件")
     ref, test = load(baseline_id), load(candidate_id)
-    b1, c1 = micro(ref, cfg), micro(test, cfg)
+    if progress:
+        progress("正在提取参考卷的滑动与点击特征")
+    b1 = micro(ref, cfg)
+    if progress:
+        progress("正在提取待测卷的滑动与点击特征")
+    c1 = micro(test, cfg)
+    if progress:
+        progress("正在比对操作节奏与内容停留")
     b2 = session_features(ref, cfg)
     c2 = session_features(
         test, cfg, np.asarray(b2.result.metrics["transition_matrix"]) if ref.events else None
     )
-    c3 = matrix(test, cfg)
+    c3 = matrix(test, cfg, progress=progress)
+    if progress:
+        progress("正在计算各项行为差异")
     drift: dict[str, Drift] = {}
     score_micro(b1, c1, drift)
     score_session(b2, c2, drift)
     score_matrix(c3)
-    ml = ensemble(b1.vectors, c1.vectors, cfg.random_seed)
+    ml = ensemble(b1.vectors, c1.vectors, cfg.random_seed, progress=progress)
+    if progress:
+        progress("正在汇总风险与样本缺口")
     layers = {
         "l1_micro": c1.result,
         "l2_session": c2.result,

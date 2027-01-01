@@ -163,3 +163,66 @@ def test_capture_invalid_options_do_not_start_a_run(rack, tmp_path, option):
     assert result.exit_code == 2, (result.output, result.exception)
     with SessionStore(tmp_path / "capture.db") as db:
         assert not db.list_runs()
+
+
+async def test_capture_ignores_proxy_env_for_loopback(tmp_path, monkeypatch):
+    import socket
+    import threading
+
+    import uvicorn
+    from fastapi import FastAPI
+
+    from loom_arena.config import load_config
+    from loom_arena.ingest.capture import record
+    from loom_arena.models import Run
+
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.setenv(key, "http://127.0.0.1:1")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    layout = [
+        {
+            "slot_id": "phone_01",
+            "screen_resolution": [390, 844],
+            "safe_margin_mm": 2,
+            "calibration_points": {
+                "pixel": [[0, 0], [390, 0], [390, 844], [0, 844]],
+                "physical_mm": [[0, 0], [70, 0], [70, 150], [0, 150]],
+            },
+        }
+    ]
+    api = FastAPI()
+
+    @api.get("/api/v1/racks/r8/slots")
+    async def slots():
+        return {"slots": layout}
+
+    async def stage(ws):
+        await ws.send(frame("down", 1000, 170))
+        await ws.send(frame("up", 1100, 172))
+        await ws.wait_closed()
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    try:
+        while not server.started:
+            await asyncio.sleep(0.02)
+        async with websockets.serve(stage, "127.0.0.1", 0) as ws_server:
+            cfg = load_config(preset="virtual")
+            cfg.gateway.base_url = f"http://127.0.0.1:{port}"
+            cfg.gateway.rack_id = "r8"
+            cfg.virtual_stage.ws_base_url = (
+                f"ws://127.0.0.1:{ws_server.sockets[0].getsockname()[1]}"
+            )
+            with SessionStore(tmp_path / "proxy_capture.db") as db:
+                run = Run(name="proxy_test", role="loom_candidate", baseline_source="gateway_probe")
+                count = await record(db, cfg, run, 0.2, "phone_01")
+                assert count == 1
+    finally:
+        server.should_exit = True
+        thread.join(timeout=5)

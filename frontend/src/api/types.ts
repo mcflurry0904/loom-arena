@@ -97,7 +97,7 @@ export interface Activity {
   valid_swipes: number
 }
 export type Start =
-  | { mode: 'demo' }
+  | { mode: 'demo' | 'self-audit' }
   | {
       mode: CaptureMode
       baseline: string
@@ -121,6 +121,8 @@ export interface PhysicalStart {
   slot_id: string
 }
 export interface Job {
+  detail?: string
+  total_elapsed?: number
   id?: string
   mode?: Start['mode'] | 'physical'
   phase?: 'preparing' | 'running' | 'grading' | 'done' | 'failed'

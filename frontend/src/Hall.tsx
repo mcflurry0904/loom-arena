@@ -1,34 +1,91 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Button, Drawer, Popover } from 'antd'
+import { Button, Drawer, Popover, Dropdown, Spin } from 'antd'
 import {
-  AppstoreOutlined,
+  AuditOutlined,
+  ToolOutlined,
+  AimOutlined,
+  DownOutlined,
   FolderOpenOutlined,
   FunctionOutlined,
   ScanOutlined,
   DesktopOutlined,
   RightOutlined,
 } from '@ant-design/icons'
-import { useArchive, useEnvironment, useJob, useLibrary, usePhones, busy } from './api/hooks'
-import { go, useRoute, useDeskRoute } from './navigation'
+import {
+  useArchive,
+  useEnvironment,
+  useJob,
+  useLibrary,
+  usePhones,
+  busy,
+  useStart,
+} from './api/hooks'
+import { go, useRoute, sections } from './navigation'
 import { prefix } from './api/http'
 import { params, resultPath } from './api/client'
 import { human, Loading, title } from './common'
 import { Boundary } from './Boundary'
 import { Guide, HelpTerm } from './Guide'
 import { indicator } from './workbench/readiness'
-import Guided from './workbench/Guided'
+import Guided, { assessment, previousMachine } from './workbench/Guided'
 import PhoneDesk from './session/PhoneDesk'
+import Live, { Elapsed, phaseLabel } from './session/Live'
 const Archive = lazy(() => import('./archive/Archive'))
 const Compare = lazy(() => import('./archive/Compare'))
 const FileView = lazy(() => import('./archive/Compare').then((m) => ({ default: m.FileView })))
 const Lessons = lazy(() => import('./insights/Lessons'))
 const Report = lazy(() => import('./insights/Report'))
 const Pair = lazy(() => import('./workbench/Pair'))
-const Live = lazy(() => import('./session/Live'))
+const Hardware = lazy(() => import('./workbench/Hardware'))
+const Developer = lazy(() => import('./workbench/Hardware').then((m) => ({ default: m.Developer })))
+
+function DevMenu() {
+  const start = useStart()
+  const disabled = busy(useJob().data) || start.isPending
+  return (
+    <Dropdown
+      placement="bottomRight"
+      trigger={['click']}
+      menu={{
+        items: [
+          { key: 'demo', label: '离线模拟试跑（Demo）', disabled },
+          { key: 'self-audit', label: '考官自检', disabled },
+          { key: 'mirror', label: '人手同卷实验', disabled },
+          { key: 'simulation', label: '自选模拟卷', disabled },
+          { type: 'divider' },
+          { key: 'joint', label: '综合联考总单' },
+          { key: 'archives', label: '开发记录' },
+        ],
+        onClick: ({ key }) => {
+          if (key === 'demo' || key === 'self-audit') start.mutate({ mode: key })
+          else if (key === 'mirror' || key === 'simulation') go(key)
+          else if (key === 'joint') go('diff', { compare: 'joint' })
+          else go('library', { tab: 'dev' })
+        },
+      }}
+    >
+      <Button aria-label="开发与自检" type="text" icon={<ToolOutlined />} loading={start.isPending}>
+        <span className="dev-label">开发与自检</span>
+        <DownOutlined />
+      </Button>
+    </Dropdown>
+  )
+}
 
 function Header() {
-  const { section } = useRoute()
+  const { section, desk } = useRoute()
+  const [home, setHome] = useState('home')
+  const [hardware, setHardware] = useState('hardware')
+  const [lesson, setLesson] = useState('lessons')
+  useEffect(() => {
+    if (desk && section === 'home') setHome(desk)
+    if (desk && section === 'hardware') setHardware(desk)
+    if (desk && section === 'lessons') {
+      const chapter = new URLSearchParams(desk.split('?')[1]).get('chapter')
+      setLesson('lessons' + params({ chapter: chapter ?? undefined }))
+    }
+  }, [section, desk])
   const [inspecting, setInspecting] = useState(false)
   const environment = useEnvironment(inspecting)
   const phones = usePhones(inspecting)
@@ -46,15 +103,35 @@ function Header() {
           Loom Arena
         </a>
         <nav aria-label="主导航">
-          <a href="#home" aria-current={section === 'home' ? 'page' : undefined}>
-            <AppstoreOutlined />
-            考试工作台
+          <a
+            href={'#' + home}
+            data-page="home"
+            aria-current={section === 'home' ? 'page' : undefined}
+          >
+            <AuditOutlined />
+            仿人评测
           </a>
-          <a href="#library" aria-current={section === 'library' ? 'page' : undefined}>
+          <a
+            href={'#' + hardware}
+            data-page="hardware"
+            aria-current={section === 'hardware' ? 'page' : undefined}
+          >
+            <AimOutlined />
+            硬件校准
+          </a>
+          <a
+            href="#library"
+            data-page="library"
+            aria-current={section === 'library' ? 'page' : undefined}
+          >
             <FolderOpenOutlined />
             考卷档案
           </a>
-          <a href="#lessons" aria-current={section === 'lessons' ? 'page' : undefined}>
+          <a
+            href={'#' + lesson}
+            data-page="lessons"
+            aria-current={section === 'lessons' ? 'page' : undefined}
+          >
             <FunctionOutlined />
             公式实验室
           </a>
@@ -108,15 +185,6 @@ function Header() {
                     ? 'ML 还差 ' + (20 - (data?.valid_swipes ?? 0)) + ' 条'
                     : 'ML 数量达标'}
                 </small>
-                <Button
-                  size="small"
-                  onClick={() => {
-                    setInspecting(false)
-                    go('record', { id: base?.run_id, from: section })
-                  }}
-                >
-                  {base ? '继续补录' : '选择或录制标准卷'}
-                </Button>
               </div>
             }
           >
@@ -126,13 +194,17 @@ function Header() {
             </Button>
           </Popover>
           <Button
-            type="primary"
+            type="text"
+            aria-label="连接手机"
             icon={<ScanOutlined />}
             onClick={() => go('connect', { from: section })}
             id="phones"
           >
-            {online?.length ? online.length + ' 台在线' : '连接手机'}
+            <span className="env-label">
+              {online?.length ? online.length + ' 台在线' : '连接手机'}
+            </span>
           </Button>
+          <DevMenu />
         </div>
       </div>
     </header>
@@ -143,7 +215,6 @@ type SuspendedJob = { id: string; hash: string }
 
 function Overlay({ onMinimize }: { onMinimize: (job: SuspendedJob) => void }) {
   const { view, args, section, desk } = useRoute()
-  const setup = useDeskRoute()
   const job = useJob()
   const archive = useArchive()
   const library = useLibrary()
@@ -152,18 +223,16 @@ function Overlay({ onMinimize }: { onMinimize: (job: SuspendedJob) => void }) {
   const baseline = args.get('baseline') ?? undefined
   const candidate = args.get('candidate') ?? undefined,
     previous = args.get('previous') ?? undefined
-  const kind = view === 'report' ? 'behavior' : entry?.kind === 'audit' ? 'audit' : 'physical'
+  const kind =
+    view === 'report'
+      ? 'behavior'
+      : entry?.kind === 'audit' || args.get('kind') === 'audit'
+        ? 'audit'
+        : 'physical'
   const run = library.data?.runs.find((r) => r.run_id === candidate)
   const last =
     kind === 'behavior' && run
-      ? library.data?.runs
-          .filter(
-            (r) =>
-              r.role === 'loom_candidate' &&
-              r.created_at_ms < run.created_at_ms &&
-              r.report?.baseline === baseline,
-          )
-          .sort((a, b) => b.created_at_ms - a.created_at_ms)[0]?.run_id
+      ? previousMachine(library.data?.runs ?? [], run.run_id)
       : entry?.kind === 'physical'
         ? archive.data?.find(
             (e) =>
@@ -179,18 +248,24 @@ function Overlay({ onMinimize }: { onMinimize: (job: SuspendedJob) => void }) {
       : resultPath(id)
   const pages: Record<string, string> = {
     connect: '连接手机',
-    record: '真人标准卷',
-    progress: '考试进度',
-    diff: '考卷对比',
+    mirror: '人手同卷实验',
+    simulation: '自选模拟卷',
+    progress: '任务进度',
+    diff:
+      args.get('compare') === 'joint'
+        ? '综合联考总单'
+        : args.get('compare') === 'samples' && !previous
+          ? '样本报告'
+          : '考卷对比',
     pair: '人手与机器逐题对照',
     analyze: '重新阅卷',
-    report: previous ? '行为前后对比' : '行为报告',
+    report: previous ? '行为前后对比' : '机器体检单',
     result:
       kind === 'audit'
         ? '考官自检报告'
         : entry?.kind === 'human_mirror'
           ? '人手同卷报告'
-          : '体能报告',
+          : '硬件校准单',
   }
   const drawer = pages[view]
   function close() {
@@ -210,8 +285,10 @@ function Overlay({ onMinimize }: { onMinimize: (job: SuspendedJob) => void }) {
     >
       <Boundary key={location.hash} onBack={close}>
         <Suspense fallback={<Loading />}>
-          {view === 'connect' || view === 'record' ? (
-            <PhoneDesk key={view} recording={view === 'record'} />
+          {view === 'connect' ? (
+            <PhoneDesk />
+          ) : view === 'mirror' || view === 'simulation' ? (
+            <Developer key={location.hash} />
           ) : view === 'progress' ? (
             <Live id={args.get('id') || ''} />
           ) : view === 'diff' || view === 'analyze' ? (
@@ -222,18 +299,6 @@ function Overlay({ onMinimize }: { onMinimize: (job: SuspendedJob) => void }) {
             <FileView url={htmlUrl} title="行为前后对比" />
           ) : view === 'report' || view === 'result' ? (
             <>
-              {setup.view === 'guide' && (
-                <div className="tools report-tools">
-                  <Button onClick={close}>
-                    {kind === 'audit' || setup.args.get('task') === 'try'
-                      ? '再试一个示例'
-                      : '调整后重考'}
-                  </Button>
-                  <Button type="link" onClick={() => go('home')}>
-                    选择新任务
-                  </Button>
-                </div>
-              )}
               <Report
                 key={htmlUrl}
                 kind={kind}
@@ -272,6 +337,7 @@ function Overlay({ onMinimize }: { onMinimize: (job: SuspendedJob) => void }) {
 
 export default function Hall() {
   const { section, view, desk } = useRoute()
+  const homeRoute = section === 'home' ? desk : ''
   const job = useJob(true)
   const [minimized, minimize] = useState<SuspendedJob>()
   const paused = minimized && minimized.id === job.data?.id ? minimized : undefined
@@ -283,34 +349,51 @@ export default function Hall() {
         void cache.invalidateQueries({ queryKey: [key] })
   }, [cache, job.data?.id, job.data?.phase])
   useEffect(() => {
-    document.title =
-      { home: '考试工作台', library: '考卷档案', lessons: '公式实验室' }[section] + ' · Loom Arena'
+    document.title = sections[section] + ' · Loom Arena'
     window.scrollTo(0, 0)
-  }, [section, desk])
+  }, [section, homeRoute])
   return (
     <>
       <Header />
       <main className="wrap content">
-        {(busy(job.data) || paused) && view !== 'progress' && (
-          <button
-            className="resume"
-            onClick={() => {
-              if (paused) {
-                location.hash = paused.hash
-                minimize(undefined)
-              } else go('progress', { id: job.data?.id, from: section })
-            }}
-          >
-            {busy(job.data)
-              ? '有一场考试正在进行，查看进度'
-              : job.data?.phase === 'failed'
-                ? '考试未完成，查看原因'
-                : '考试已完成，查看下一步'}{' '}
-            <RightOutlined />
-          </button>
-        )}
+        {(busy(job.data) || paused) &&
+          job.data &&
+          view !== 'progress' &&
+          !(assessment(job.data) && section === 'home') && (
+            <button
+              className="resume"
+              onClick={() => {
+                if (paused) {
+                  location.hash = paused.hash
+                  minimize(undefined)
+                } else if (assessment(job.data))
+                  go('home', { baseline: job.data?.baseline, job: job.data?.id })
+                else go('progress', { id: job.data?.id, from: section })
+              }}
+            >
+              {busy(job.data) ? (
+                <>
+                  <Spin size="small" /> {job.data.detail || phaseLabel(job.data)} ·{' '}
+                  <Elapsed job={job.data} key={job.data.id} /> · 查看进度
+                </>
+              ) : job.data?.phase === 'failed' ? (
+                '考试未完成，查看原因'
+              ) : (
+                '考试已完成，查看下一步'
+              )}{' '}
+              <RightOutlined />
+            </button>
+          )}
         <Suspense fallback={<Loading />}>
-          {section === 'library' ? <Archive /> : section === 'lessons' ? <Lessons /> : <Guided />}
+          {section === 'library' ? (
+            <Archive />
+          ) : section === 'lessons' ? (
+            <Lessons />
+          ) : section === 'hardware' ? (
+            <Hardware />
+          ) : (
+            <Guided />
+          )}
         </Suspense>
       </main>
       <Overlay onMinimize={minimize} />

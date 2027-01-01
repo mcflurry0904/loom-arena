@@ -25,7 +25,10 @@
    - 保留 `getCoalescedEvents()` 的逐样本时间差、`pointercancel` 复位、原生桥 `window.__LOOM_NATIVE_TOUCH__` 和 `window.__LOOM_CLOTH_SETTINGS__` 配置。区分 `/ws/mobile` 五轮握手与录制 HTTP 五轮校时，两种偏移方向相反。
    - `/mobile` 统一接入。只有 `/puppet/` 可以逐题提示，`human_mirror` 单独保存。`/cloth/` 使用 `checklist.ts` 统计已确认的自然样本，禁止倒计时、定点或催促操作，避免污染操作间隔和内容停留基线。
 4. **唯一前端源码与离线运行**。
-   - 所有 Web 前端源码放在 `frontend/`，使用 Vite 多页构建与严格 TypeScript。桌面用 React、Ant Design v5 与本地图标，根 `ConfigProvider` 统一浅色令牌，主色 `#2563EB`。一级导航为考试工作台、考卷档案和公式实验室。扫码、录制、报告及对比用抽屉承载。
+   - 所有 Web 前端源码放在 `frontend/`，使用 Vite 多页构建与严格 TypeScript。桌面用 React、Ant Design v5 与本地图标，根 `ConfigProvider` 统一浅色令牌，主色 `#2563EB`。一级导航依次为「仿人评测」「硬件校准」「考卷档案」「公式实验室」。
+   - 默认进入仿人评测。真人提供标准答案，只给机器评分。扫码和补录在「我的答卷」内展开，接着是「机器作答」「考官阅卷与体检单」。步骤条和正文共用所选答卷、实际任务阶段和结果，抽屉不另设步骤条。硬件校准只核对机械臂规划与实测触控。
+   - 档案默认只列真人答卷、机器仿人答卷和硬件校准单，按角色与来源判断。离线模拟、考官自检、人手同卷实验和综合联考总单放在右上角「开发与自检」，相关记录从「开发记录」查看。报告能跳转到 14 节公式实验及原生 MathML 教材，并可返回原报告。
+   - 发起任务时立即显示加载状态。准备、执行和阅卷共用 `/api/v1/console/jobs` 进度、动态指示和连续计时，阅卷时收起采集计数。报告加载用骨架屏，来源提示不重复堆叠，JSON 和离线 HTML 完整保留溯源。
    - 手机入口、靶纸及录制场景用独立入口和原生 DOM，禁止引入桌面组件。禁止外链及 CDN。二维码在本机生成，离线报告继续由 Python 自包含导出。
    - 在 `frontend/` 用 `npm ci` 安装锁定依赖，`npm run dev` 仅用于开发。变更后运行 `npm run typecheck`、`npm run lint`、`npm test`、`npm run build`，将源码、依赖锁文件和对应 `src/loom_arena/web_dist/` 产物一并提交。禁止手改产物或保留平行旧版页面。FastAPI 日常启动无须 Node。
 5. **蓝军算法必须硬核且数学严谨**：

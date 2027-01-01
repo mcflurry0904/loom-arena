@@ -9,7 +9,7 @@ arena:
 gateway:
   base_url: "http://127.0.0.1:8760"
   rack_id: "rack_01"
-  timeout_sec: 15.0
+  timeout_sec: 30.0
 
 virtual_stage:
   ws_base_url: "ws://127.0.0.1:8770"

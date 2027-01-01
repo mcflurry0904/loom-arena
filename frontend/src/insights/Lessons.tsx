@@ -3,6 +3,7 @@ import { ExportOutlined, ReloadOutlined } from '@ant-design/icons'
 import { useState, type PointerEvent } from 'react'
 import { experiments, clampStep, format, type Experiment } from './experiments'
 import { Textbook, textbook } from './Formula'
+import { go, useDeskRoute } from '../navigation'
 import './insights.css'
 
 const blocks = [
@@ -122,17 +123,31 @@ export function Lab({ exp }: { exp: Experiment }) {
 }
 
 export default function Lessons() {
-  const [chapter, setChapter] = useState(0)
+  const { args } = useDeskRoute()
+  const index = Number(args.get('chapter'))
+  const chapter = Number.isInteger(index) && experiments[index] ? index : 0
+  const back = args.get('returnTo') || ''
+  const returnTo = /^(report|result)\?/.test(back) ? back : undefined
+  function setChapter(i: number) {
+    go('lessons', { chapter: String(i), returnTo }, true)
+  }
   return (
     <section className="ins ins-school">
       <div className="ins-line">
         <div>
-          <h1>考官公式课</h1>
+          <h1>公式实验室</h1>
           <p>拖动滑杆或图上的点，看看指标如何变化。教学样例不会修改考卷。</p>
         </div>
-        <Button href={textbook} target="_blank" rel="noopener" icon={<ExportOutlined />}>
-          完整教材
-        </Button>
+        <div className="tools">
+          {returnTo && (
+            <Button type="primary" href={'#' + returnTo}>
+              返回报告
+            </Button>
+          )}
+          <Button href={textbook} target="_blank" rel="noopener" icon={<ExportOutlined />}>
+            完整教材
+          </Button>
+        </div>
       </div>
       <div className="ins-syllabus">
         <div className="ins-outline" aria-label="课程目录">

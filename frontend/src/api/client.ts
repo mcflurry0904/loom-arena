@@ -50,6 +50,8 @@ export const client = {
     change<void>('runs/' + enc(id), body, 'PATCH'),
   remove: (id: string) => change<void>('runs/' + enc(id), undefined, 'DELETE'),
   removeExam: (id: string) => change<void>('exam-results/' + enc(id), undefined, 'DELETE'),
+  renameExam: (id: string, name: string) =>
+    change<void>('exam-results/' + enc(id), { name }, 'PATCH'),
   start: (data: Start) => change<Job>('jobs', data),
   physical: (data: PhysicalStart) => change<Job>('physical', data),
   audit: () => change<Audit>('self-audit'),

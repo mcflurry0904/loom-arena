@@ -6,16 +6,21 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
-from .console import Desk, local_only
-from .exams.audit_report import audit_html, write_audit
+from .config import Config
+from .console import Desk, Name, local_only
+from .console import Exam as JobRequest
+from .exams.audit_report import audit_html
 from .exams.models import AuditReport
 from .exams.registry import list_exams
-from .exams.self_audit import self_audit
 from .physical.mirror_compare import compare
 from .physical.report import report_html
 from .physical.report.eval_diff import diff_html
 from .physical.schemas import EvalReport, Exam
 from .report.joint import joint_html
+
+
+class Rename(Config):
+    name: Name
 
 
 def _page(content: str, name: str, download: bool) -> HTMLResponse:
@@ -44,10 +49,13 @@ def install_exams(app: FastAPI, desk: Desk) -> None:
     def archive() -> list[dict[str, Any]]:
         return db.exam_library()
 
+    @api.patch("/exam-results/{rid}")
+    async def rename(rid: str, body: Rename) -> None:
+        async with desk.guard:
+            await asyncio.to_thread(db.rename_exam, rid, body.name)
+
     @api.delete("/exam-results/{rid}")
     async def delete(rid: str) -> None:
-        # Self-audit owns the guard throughout grading without creating a desk.task.
-        # Reject a conflicting deletion now instead of queuing it behind the audit.
         if desk.guard.locked():
             raise HTTPException(409, "考场正在处理任务，请等任务结束后再删除考卷。")
         async with desk.guard:
@@ -57,16 +65,16 @@ def install_exams(app: FastAPI, desk: Desk) -> None:
 
     @api.post("/self-audit")
     async def audit() -> AuditReport:
-        def run() -> AuditReport:
-            report = asyncio.run(self_audit(desk.cfg, db))
-            db.save_exam(report)
-            write_audit(report, desk.cfg.arena.artifacts_dir / report.run_id)
-            return report
-
-        async with desk.guard:
-            if desk.busy:
-                raise HTTPException(409, "已有考试正在进行")
-            return await asyncio.to_thread(run)
+        # 兼容同步调用者。网页直接用 /jobs 接回同一种自检，断开请求不取消阅卷。
+        await desk.start(JobRequest(mode="self-audit"))
+        job, task = desk.job, desk.task
+        assert task is not None
+        await asyncio.shield(task)
+        if "error" in job:
+            raise HTTPException(500, job["error"])
+        report = await asyncio.to_thread(db.exam_result, job["run_id"])
+        assert isinstance(report, AuditReport)
+        return report
 
     def physical(rid: str) -> EvalReport:
         report = db.exam_result(rid)

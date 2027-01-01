@@ -96,7 +96,12 @@ async def test_offline():
         for name in ("naive_round_robin", "burst_randomized"):
             r = await run_probe(db, cfg, load_strategy(name))
             assert len(db.strokes(r.run_id)) == 8 * cfg.probe.actions_per_slot
-            report = analyze(db, b.run_id, r.run_id, cfg.analysis)
+            stages = []
+            report = analyze(db, b.run_id, r.run_id, cfg.analysis, progress=stages.append)
+            assert any(f"{cfg.analysis.permutation_trials} 次置换检验" in s for s in stages)
+            assert [s for s in stages if "交叉验证" in s] == [
+                f"正在交叉验证滑动模型（第 {i}/5 折）" for i in range(1, 6)
+            ]
             reports.append(report)
             for layer in report.layers.values():
                 assert all(0 <= risk <= 100 for risk in layer.risks.values())
@@ -138,3 +143,224 @@ async def test_gateway_swipe_diversity():
         assert 0.30 * h <= sy <= 0.55 * h and 0.30 * h <= ey <= 0.55 * h
         assert (ex > sx) == (i % 2 == 0)
         assert item["duration_ms"] >= swipe_duration(slot, (sx, sy), (ex, ey))
+
+
+async def test_gateway_ignores_proxy_env_for_loopback(monkeypatch):
+    import socket
+
+    import uvicorn
+    from fastapi import FastAPI, Request
+
+    for key in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.setenv(key, "http://127.0.0.1:1")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+
+    cfg = load_config(preset="virtual")
+    cfg.probe = Probe(mode="gateway", slots=["phone_01"], actions_per_slot=2)
+    strat = load_strategy("naive_round_robin")
+    strat.scheduling.inter_action_sec_mean = 0.01
+    strat.scheduling.inter_action_sec_std = 0.0
+    live: asyncio.Queue[object] = asyncio.Queue()
+    requests: list[dict[str, object]] = []
+
+    async def ws_handler(ws):
+        await live.put(ws)
+        await ws.wait_closed()
+
+    api = FastAPI()
+
+    @api.get("/api/v1/racks/rack_01/status")
+    async def status():
+        return {"driver": "virtual", "state": "idle"}
+
+    @api.get("/api/v1/racks/rack_01/slots")
+    async def slots():
+        return {"slots": [SLOT], "trace_id": "t"}
+
+    @api.post("/api/v1/racks/rack_01/actions")
+    async def actions(req: Request):
+        payload = await req.json()
+        action = payload["intent"]
+        requests.append(action)
+        ws = await live.get()
+        for i, step in enumerate(["down", "move", "up"]):
+            x, y = action.get("pixel_xy") or action["end_px" if i else "start_px"]
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "touch",
+                        "action": step,
+                        "pointer_id": 0,
+                        "u": int(x),
+                        "v": int(y),
+                        "ts_ms": len(requests) * 1000 + i * 80,
+                    }
+                )
+            )
+        await live.put(ws)
+        return {"status": "completed", "dry_run": False}
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port, log_level="error"))
+    server_task = asyncio.create_task(server.serve())
+    try:
+        while not server.started:
+            await asyncio.sleep(0.02)
+        async with websockets.serve(ws_handler, "127.0.0.1", 0) as ws_server:
+            cfg.gateway.base_url = f"http://127.0.0.1:{port}"
+            cfg.virtual_stage.ws_base_url = (
+                f"ws://127.0.0.1:{ws_server.sockets[0].getsockname()[1]}"
+            )
+            with SessionStore(":memory:") as db:
+                run = await run_probe(db, cfg, strat)
+                assert len(db.strokes(run.run_id)) == 2
+                assert len(requests) == 2
+    finally:
+        server.should_exit = True
+        await server_task
+
+
+async def test_gateway_survives_server_short_keepalive_without_read_error():
+    import socket
+
+    import uvicorn
+    from fastapi import FastAPI, Request
+
+    cfg = load_config(preset="virtual")
+    cfg.probe = Probe(mode="gateway", slots=["phone_01"], actions_per_slot=6)
+    strat = load_strategy("naive_round_robin")
+    strat.scheduling.inter_action_sec_mean = 0.145
+    strat.scheduling.inter_action_sec_std = 0.0
+    live: asyncio.Queue[object] = asyncio.Queue()
+    conn_headers: list[str] = []
+    requests: list[dict[str, object]] = []
+
+    async def ws_handler(ws):
+        await live.put(ws)
+        await ws.wait_closed()
+
+    api = FastAPI()
+
+    @api.get("/api/v1/racks/rack_01/status")
+    async def status(req: Request):
+        conn_headers.append(req.headers.get("connection", "").lower())
+        return {"driver": "virtual", "state": "idle"}
+
+    @api.get("/api/v1/racks/rack_01/slots")
+    async def slots(req: Request):
+        conn_headers.append(req.headers.get("connection", "").lower())
+        return {"slots": [SLOT], "trace_id": "t"}
+
+    @api.post("/api/v1/racks/rack_01/actions")
+    async def actions(req: Request):
+        conn_headers.append(req.headers.get("connection", "").lower())
+        payload = await req.json()
+        action = payload["intent"]
+        requests.append(action)
+        ws = await live.get()
+        for i, step in enumerate(["down", "move", "up"]):
+            x, y = action.get("pixel_xy") or action["end_px" if i else "start_px"]
+            await ws.send(
+                json.dumps(
+                    {
+                        "type": "touch",
+                        "action": step,
+                        "pointer_id": 0,
+                        "u": int(x),
+                        "v": int(y),
+                        "ts_ms": len(requests) * 1000 + i * 80,
+                    }
+                )
+            )
+        await live.put(ws)
+        return {"status": "completed", "dry_run": False}
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    config = uvicorn.Config(
+        api, host="127.0.0.1", port=port, log_level="error", timeout_keep_alive=0.15
+    )
+    server = uvicorn.Server(config)
+    server_task = asyncio.create_task(server.serve())
+    try:
+        while not server.started:
+            await asyncio.sleep(0.02)
+        async with websockets.serve(ws_handler, "127.0.0.1", 0) as ws_server:
+            cfg.gateway.base_url = f"http://127.0.0.1:{port}"
+            cfg.virtual_stage.ws_base_url = (
+                f"ws://127.0.0.1:{ws_server.sockets[0].getsockname()[1]}"
+            )
+            with SessionStore(":memory:") as db:
+                run = await run_probe(db, cfg, strat)
+                assert len(db.strokes(run.run_id)) == 6
+                assert len(requests) == 6
+                assert conn_headers and all(h == "close" for h in conn_headers)
+    finally:
+        server.should_exit = True
+        await server_task
+
+
+@pytest.mark.parametrize("exc_cls", [httpx.ReadError, httpx.RemoteProtocolError])
+async def test_gateway_client_retries_idempotent_status_get_but_never_retries_post(exc_cls):
+    cfg = load_config(preset="virtual")
+    slot = Slot.model_validate(SLOT)
+    session = Session(
+        run_id="r",
+        account_id="phone_01",
+        slot_id="phone_01",
+        scene="swipe_deck",
+        screen_w=1080,
+        screen_h=2400,
+    )
+    get_calls = 0
+    post_calls = 0
+
+    async def http(req: httpx.Request) -> httpx.Response:
+        nonlocal get_calls, post_calls
+        assert req.headers.get("connection", "").lower() == "close"
+        if req.url.path.endswith("/status"):
+            get_calls += 1
+            if get_calls == 1:
+                raise exc_cls("dropped")
+            return httpx.Response(200, json={"driver": "virtual", "state": "idle"})
+        if req.url.path.endswith("/slots"):
+            return httpx.Response(200, json={"slots": [SLOT], "trace_id": "t"})
+        post_calls += 1
+        raise exc_cls("dropped")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(http)) as client:
+        gateway = GatewayClient(cfg, client)
+        assert "phone_01" in await gateway.slots()
+        assert get_calls == 2
+        with pytest.raises(exc_cls):
+            await gateway.submit(slot, session, Action("btn_like", 0.0, like=True), 101)
+        assert post_calls == 1
+
+
+async def test_gateway_client_never_retries_post_on_read_timeout():
+    cfg = load_config(preset="virtual")
+    slot = Slot.model_validate(SLOT)
+    session = Session(
+        run_id="r",
+        account_id="phone_01",
+        slot_id="phone_01",
+        scene="swipe_deck",
+        screen_w=1080,
+        screen_h=2400,
+    )
+    post_calls = 0
+
+    async def http(req: httpx.Request) -> httpx.Response:
+        nonlocal post_calls
+        post_calls += 1
+        raise httpx.ReadTimeout("timed out")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(http)) as client:
+        gateway = GatewayClient(cfg, client)
+        with pytest.raises(httpx.ReadTimeout):
+            await gateway.submit(slot, session, Action("btn_like", 0.0, like=True), 101)
+        assert post_calls == 1
